@@ -26,6 +26,9 @@ cd "$BDIR"
 make defconfig >/dev/null
 sed -i 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' .config
 grep -q '^CONFIG_STATIC=y' .config || echo 'CONFIG_STATIC=y' >> .config
+# newer kernel headers dropped CBQ constants; disable the tc applet
+sed -i 's/^CONFIG_TC=y/# CONFIG_TC is not set/' .config
+make oldconfig </dev/null >/dev/null 2>&1 || true
 make -j"$(nproc)" >/dev/null
 cp -f busybox "$OUT/busybox"
 ls -la "$OUT/busybox"
