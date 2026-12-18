@@ -26,6 +26,8 @@ name|kind|version|description|filename|sha256
 ```
 https://raw.githubusercontent.com/a737812/aether-linux-repo/main
 https://gitee.com/geeksy/aether-linux-repo/raw/master
+https://raw.githubusercontent.com/a737812/aether-linux-community/dist
+https://gitee.com/geeksy/aether-linux-community/raw/master
 ```
 
 `aet` 行为：
@@ -48,7 +50,8 @@ https://gitee.com/geeksy/aether-linux-repo/raw/master
    - 用 `scripts/build-repo.sh` 真正编译、打包、检查字段（type/id/version/mode/entry）、包体 ≤ 1 MiB；
    - 结果写入 PR 的 Step Summary。
 3. **人工审核**：CODEOWNERS `@a737812` 自动要求评审，需维护者 Approve 后合并。
-4. **合并即发布**（`.github/workflows/build-repo.yml`）：自动重建 `out/*.axp` 与 `index.txt` 并由 `aether-bot` 提交到 `main`。用户 `aet update && aet install geek-paint` 即可拉取。
+4. **合并即发布**（`.github/workflows/build-repo.yml`）：自动重建包并发布到无保护的 `dist` 分支（平铺 `index.txt` + `*.axp`，提交人 `aether-bot`；`main` 只保留经审核的源码，受分支保护规则约束）。远程源地址：GitHub `.../raw/dist`，Gitee 镜像 `.../raw/master`。用户 `aet update && aet install geek-paint` 即可拉取。
+5. 已上线验证：社区示例包 `geek-paint`、`geek-clock`（均通过 PR #1 流程合入 → 自动构建发布）。
 
 ## 官方源发布流程
 
@@ -62,5 +65,5 @@ aet remote                                   # 查看已配置源
 aet update                                   # 刷新索引
 aet search                                   # 本地 + 远程全部包
 aet install fib                              # 从远程源拉取并安装（sha256 校验 + AOT）
-aet install https://raw.githubusercontent.com/a737812/aether-linux-community/main/out/geek-paint.axp
+aet install https://gitee.com/geeksy/aether-linux-community/raw/master/geek-paint.axp
 ```

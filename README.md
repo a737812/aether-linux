@@ -37,7 +37,7 @@
 ## 软件源与仓库
 
 - 官方源：https://github.com/a737812/aether-linux-repo （Gitee 镜像：https://gitee.com/geeksy/aether-linux-repo）
-- 极客仓库（PR 提交源码，GitHub Actions 自动审核构建）：https://github.com/a737812/aether-linux-community
+- 极客仓库（PR 提交源码，GitHub Actions 自动审核构建，发布到 `dist` 分支；已作为默认源写入 `/etc/aether/repo.conf`）：https://github.com/a737812/aether-linux-community · https://gitee.com/geeksy/aether-linux-community
 - 说明：`docs/REPOSITORIES.md`
 
 ```sh
