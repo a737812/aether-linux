@@ -1,0 +1,11 @@
+type=application
+id=org.aether.hello
+name=Hello
+name.zh=你好
+version=1.0.0
+mode=bytecode
+entry=code/app.abc
+category=Utility
+description=Hello from Aether bytecode
+description.zh=字节码示例应用
+permissions=gui

@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Assemble the Aether Linux rootfs, preinstall example packages, and pack the initramfs.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+WORK="${WORK:-$ROOT/work}"
+OUT="${OUT:-$ROOT/out}"
+ROOTFS="$OUT/rootfs"
+
+echo "[rootfs] assembling in $ROOTFS"
+rm -rf "$ROOTFS"
+mkdir -p "$ROOTFS"
+cp -a "$ROOT/rootfs/." "$ROOTFS/"
+mkdir -p "$ROOTFS"/{bin,sbin,usr/bin,usr/sbin,usr/lib,usr/share,etc,var/lib/aet/files,var/cache/aet/oat,var/log,home/aether,root,tmp,run,proc,sys,dev,lib,lib64,opt,media,mnt}
+mkdir -p "$ROOTFS"/{lib/x86_64-linux-gnu,usr/lib/x86_64-linux-gnu,usr/share/aether/rt,usr/share/aether/common,usr/share/aether/repo,usr/share/aether/apps,usr/share/applications}
+chmod 1777 "$ROOTFS/tmp"
+chmod 700 "$ROOTFS/root"
+
+# busybox + applet symlinks
+if [ -d "$WORK/busybox-1.36.1" ] && [ -f "$WORK/busybox-1.36.1/Makefile" ]; then
+  (cd "$WORK/busybox-1.36.1" && make CONFIG_PREFIX="$ROOTFS" install >/dev/null)
+elif [ -f "$OUT/busybox" ]; then
+  bash "$ROOT/scripts/install-busybox.sh" "$OUT/busybox" "$ROOTFS"
+else
+  echo "[rootfs] ERROR: busybox missing (neither build tree nor $OUT/busybox)"; exit 1
+fi
+[ -x "$ROOTFS/bin/busybox" ] || { echo "[rootfs] ERROR: busybox not installed"; exit 1; }
+
+# first-party binaries
+install -m 0755 "$OUT/bin/aetherd" "$ROOTFS/sbin/aetherd"
+for b in aetherctl aet avm aot abcc abcasm aurora-desktop aurora-term aurora-files \
+         aurora-store aurora-settings aurora-edit aurora-calc aurora-about; do
+  install -m 0755 "$OUT/bin/$b" "$ROOTFS/usr/bin/$b"
+done
+ln -sf /sbin/aetherd "$ROOTFS/sbin/init"
+
+# TinyCC (runtime AOT compiler)
+cp -a "$WORK/tcc-root/usr/." "$ROOTFS/usr/"
+chmod 0755 "$ROOTFS/usr/bin/tcc"
+
+# AetherRT sources needed by aot at install time
+cp "$ROOT/system/runtime/aetrt.c" "$ROOT/system/runtime/aetrt.h" \
+   "$ROOT/system/runtime/aetrt_libc.h" "$ROOT/system/runtime/agp_rt.c" \
+   "$ROOTFS/usr/share/aether/rt/"
+cp "$ROOT/system/common/agp.h" "$ROOTFS/usr/share/aether/common/agp.h"
+
+# offline repository
+cp "$OUT"/repo/*.asp "$OUT"/repo/*.axp "$OUT/repo/index.txt" "$ROOTFS/usr/share/aether/repo/"
+
+# glibc runtime + link-time files (host and ISO use the same glibc)
+for d in "$ROOTFS/lib/x86_64-linux-gnu" "$ROOTFS/usr/lib/x86_64-linux-gnu"; do
+  for l in libc.so.6 libm.so.6 libpthread.so.0 libdl.so.2 librt.so.1 libz.so.1 libgcc_s.so.1 \
+           crt1.o crti.o crtn.o libc_nonshared.a libc.so libm.so; do
+    for src in "/lib/x86_64-linux-gnu/$l" "/usr/lib/x86_64-linux-gnu/$l" "/lib64/$l"; do
+      if [ -e "$src" ]; then cp -L "$src" "$d/$l" 2>/dev/null || true; break; fi
+    done
+  done
+done
+for src in /lib64/ld-linux-x86-64.so.2 /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2; do
+  if [ -e "$src" ]; then
+    cp -L "$src" "$ROOTFS/lib64/ld-linux-x86-64.so.2"
+    cp -L "$src" "$ROOTFS/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"
+    cp -L "$src" "$ROOTFS/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"
+    break
+  fi
+done
+
+# preinstall example packages (triggers install-time AOT for bytecode apps)
+export AET_ROOT="$ROOTFS" AET_REPO="$ROOTFS/usr/share/aether/repo"
+"$OUT/bin/aet" install hello
+"$OUT/bin/aet" install fib
+"$OUT/bin/aet" install native-hello
+"$OUT/bin/aet" install aether-welcome
+echo "[rootfs] installed.db:"; cat "$ROOTFS/var/lib/aet/installed.db"
+
+# clean package manager temp files
+rm -rf "$ROOTFS/tmp/"*
+
+# pack initramfs (newc + gzip)
+echo "[rootfs] packing initrd..."
+(cd "$ROOTFS" && find . -print0 | LC_ALL=C sort -z | cpio --null -o -H newc 2>/dev/null | gzip -9) > "$OUT/initrd.cpio.gz"
+ls -la "$OUT/initrd.cpio.gz"
+echo "[rootfs] done"

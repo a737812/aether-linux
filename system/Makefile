@@ -1,0 +1,51 @@
+CC ?= gcc
+CFLAGS ?= -O2 -Wall -Wextra -Wno-unused-parameter
+BUILD ?= build
+BIN := $(BUILD)
+
+COMMON_UI := common/ui.c common/agp_client.c
+RUNTIME_SRC := runtime/avm.c runtime/abc.c runtime/aetrt.c runtime/agp_rt.c
+APPS := aurora-term aurora-files aurora-store aurora-settings aurora-edit aurora-calc aurora-about
+
+all: $(BIN)/aetherd $(BIN)/aetherctl $(BIN)/aet $(BIN)/avm $(BIN)/aot $(BIN)/abcc $(BIN)/abcasm \
+     $(BIN)/aurora-desktop $(foreach a,$(APPS),$(BIN)/$(a))
+
+$(BIN):
+	mkdir -p $(BIN)
+
+$(BIN)/aetherd: init/aetherd.c | $(BIN)
+	$(CC) $(CFLAGS) -o $@ $<
+$(BIN)/aetherctl: init/aetherctl.c | $(BIN)
+	$(CC) $(CFLAGS) -o $@ $<
+$(BIN)/aet: aet/aet.c aet/zip.c aet/sha256.c | $(BIN)
+	$(CC) $(CFLAGS) -o $@ aet/aet.c aet/zip.c aet/sha256.c -lz
+$(BIN)/avm: $(RUNTIME_SRC) runtime/abc.h runtime/aetrt.h | $(BIN)
+	$(CC) $(CFLAGS) -o $@ runtime/avm.c runtime/abc.c runtime/aetrt.c runtime/agp_rt.c
+$(BIN)/aot: runtime/aot.c runtime/abc.c | $(BIN)
+	$(CC) $(CFLAGS) -o $@ runtime/aot.c runtime/abc.c
+$(BIN)/abcc: runtime/abcc.c runtime/abc.c | $(BIN)
+	$(CC) $(CFLAGS) -o $@ runtime/abcc.c runtime/abc.c
+$(BIN)/abcasm: runtime/abcasm.c runtime/abc.c | $(BIN)
+	$(CC) $(CFLAGS) -o $@ runtime/abcasm.c runtime/abc.c
+$(BIN)/aurora-desktop: aurora/aurora-desktop.c common/agp.h common/font8x16.h | $(BIN)
+	$(CC) $(CFLAGS) -o $@ aurora/aurora-desktop.c
+
+$(BIN)/aurora-term: aurora/aurora-term.c $(COMMON_UI) common/ui.h common/agp.h | $(BIN)
+	$(CC) $(CFLAGS) -o $@ aurora/aurora-term.c $(COMMON_UI)
+$(BIN)/aurora-files: aurora/aurora-files.c $(COMMON_UI) common/ui.h common/agp.h | $(BIN)
+	$(CC) $(CFLAGS) -o $@ aurora/aurora-files.c $(COMMON_UI)
+$(BIN)/aurora-store: aurora/aurora-store.c $(COMMON_UI) common/ui.h common/agp.h | $(BIN)
+	$(CC) $(CFLAGS) -o $@ aurora/aurora-store.c $(COMMON_UI)
+$(BIN)/aurora-settings: aurora/aurora-settings.c $(COMMON_UI) common/ui.h common/agp.h | $(BIN)
+	$(CC) $(CFLAGS) -o $@ aurora/aurora-settings.c $(COMMON_UI)
+$(BIN)/aurora-edit: aurora/aurora-edit.c $(COMMON_UI) common/ui.h common/agp.h | $(BIN)
+	$(CC) $(CFLAGS) -o $@ aurora/aurora-edit.c $(COMMON_UI)
+$(BIN)/aurora-calc: aurora/aurora-calc.c $(COMMON_UI) common/ui.h common/agp.h | $(BIN)
+	$(CC) $(CFLAGS) -o $@ aurora/aurora-calc.c $(COMMON_UI) -lm
+$(BIN)/aurora-about: aurora/aurora-about.c $(COMMON_UI) common/ui.h common/agp.h | $(BIN)
+	$(CC) $(CFLAGS) -o $@ aurora/aurora-about.c $(COMMON_UI)
+
+clean:
+	rm -rf $(BIN)
+
+.PHONY: all clean

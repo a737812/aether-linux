@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Build BusyBox (static) for the Aether base userland.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+WORK="${WORK:-$ROOT/work}"
+OUT="${OUT:-$ROOT/out}"
+BBVER="${BBVER:-1.36.1}"
+mkdir -p "$WORK/dl" "$OUT"
+
+if [ -f "$OUT/busybox" ] && [ "${FORCE:-0}" != "1" ]; then
+  echo "[busybox] $OUT/busybox already built, skipping"
+  exit 0
+fi
+
+TARBALL="$WORK/dl/busybox-$BBVER.tar.bz2"
+if [ ! -f "$TARBALL" ]; then
+  echo "[busybox] downloading busybox-$BBVER..."
+  curl -fL --retry 3 --retry-delay 2 -o "$TARBALL" \
+    "https://busybox.net/downloads/busybox-$BBVER.tar.bz2"
+fi
+BDIR="$WORK/busybox-$BBVER"
+if [ ! -d "$BDIR" ]; then
+  tar -C "$WORK" -xf "$TARBALL"
+fi
+cd "$BDIR"
+make defconfig >/dev/null
+sed -i 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' .config
+grep -q '^CONFIG_STATIC=y' .config || echo 'CONFIG_STATIC=y' >> .config
+make -j"$(nproc)" >/dev/null
+cp -f busybox "$OUT/busybox"
+ls -la "$OUT/busybox"
+echo "[busybox] done: $OUT/busybox"

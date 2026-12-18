@@ -1,0 +1,6 @@
+type=software
+name=aether-welcome
+version=1.0.0
+arch=any
+description=Aether Linux welcome command-line tool
+depends=

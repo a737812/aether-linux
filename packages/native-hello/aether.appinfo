@@ -1,0 +1,11 @@
+type=application
+id=org.aether.nativehello
+name=Native Hello
+name.zh=原生你好
+version=1.0.0
+mode=native
+entry=code/app
+category=Utility
+description=Native ELF application with AGP window
+description.zh=原生 ELF 应用示例
+permissions=gui

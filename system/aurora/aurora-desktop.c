@@ -1,0 +1,870 @@
+/* aurora-desktop — Aurora Desktop compositor / window manager / panel / launcher
+ * framebuffer (fbdev) based. Test mode: AURORA_FAKE=1 (memory framebuffer),
+ * AURORA_SHOT=file.ppm (save screenshot after AURORA_DEMO frames), AURORA_DEMO=1
+ * auto-launches an app for screenshots.
+ */
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <signal.h>
+#include <time.h>
+#include <poll.h>
+#include <dirent.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <sys/stat.h>
+#include <linux/fb.h>
+#include <linux/input.h>
+#include "../common/agp.h"
+#include "../common/font8x16.h"
+
+#define TITLE_H 24
+#define PANEL_H 40
+#define MAX_WIN 16
+#define MAX_APPS 64
+#define MAX_EVFDS 8
+
+/* palette */
+#define C_DEEP     0x0b1026
+#define C_CYAN     0x7df9ff
+#define C_BLUE     0x5b8cff
+#define C_PURPLE   0xb66bff
+#define C_TEXT     0xe8ecff
+#define C_MUTED    0x8b96c8
+#define C_PANEL    0x0e1533
+#define C_WINBG    0x121a36
+#define C_TITLE    0x1c2857
+#define C_TITLE_IDLE 0x172045
+
+typedef struct {
+    int used;
+    int fd;
+    int x, y, w, h;       /* total window incl. title bar */
+    int cw, ch;           /* content size */
+    char title[64];
+    unsigned int *surf;   /* cw*ch 0xRRGGBB */
+    int minimized;
+    int dirty;
+    unsigned char rbuf[8192];
+    int rlen;
+    int created;
+} Win;
+
+typedef struct { char name[40]; char exec[200]; } App;
+
+static int SW = 1024, SH = 768;
+static unsigned int *screen = NULL;
+static unsigned int *bg = NULL;
+static unsigned char *fbmem = NULL;
+static int fbfd = -1;
+static int fb_bpp = 32, fb_line = 0, fb_size = 0;
+static int fake = 0;
+static const char *shot_path = NULL;
+static int demo_mode = 0;
+
+static Win wins[MAX_WIN];
+static int nwin = 0;
+static App apps[MAX_APPS];
+static int napps = 0;
+static int launcher_open = 0;
+static int drag_win = -1, drag_dx = 0, drag_dy = 0;
+static int mouse_win = -1, mouse_down_win = -1;
+static int mx = 512, my = 384;
+static int listen_fd = -1;
+static int evfds[MAX_EVFDS];
+static int absxmax[MAX_EVFDS], absymax[MAX_EVFDS];
+static int nev = 0;
+static int shift_state = 0;
+static volatile sig_atomic_t g_run = 1;
+static int clock_last_min = -1;
+
+static void on_sig(int s) { (void)s; g_run = 0; }
+
+/* ---------------- drawing primitives ---------------- */
+static void fill_rect(unsigned int *dst, int dw, int dh, int x, int y, int w, int h, unsigned int c) {
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > dw) w = dw - x;
+    if (y + h > dh) h = dh - y;
+    if (w <= 0 || h <= 0) return;
+    for (int row = 0; row < h; row++) {
+        unsigned int *p = dst + (long)(y + row) * dw + x;
+        for (int col = 0; col < w; col++) p[col] = c;
+    }
+}
+static void blit_rect(unsigned int *dst, int dw, int dh, int dx, int dy,
+                      const unsigned int *src, int sstride, int dx0, int dy0, int sw, int sh) {
+    int x0 = dx0, y0 = dy0;
+    if (dx < 0) { x0 -= dx; sw += dx; dx = 0; }
+    if (dy < 0) { y0 -= dy; sh += dy; dy = 0; }
+    if (dx + sw > dw) sw = dw - dx;
+    if (dy + sh > dh) sh = dh - dy;
+    if (sw <= 0 || sh <= 0) return;
+    for (int r = 0; r < sh; r++) {
+        if (y0 + r < 0) continue;
+        memcpy(dst + (long)(dy + r) * dw + dx, src + (long)(y0 + r) * sstride + x0, (size_t)sw * 4);
+    }
+}
+
+static void text_draw(unsigned int *dst, int dw, int dh, int x, int y, unsigned int color, const char *s) {
+    if (!s) return;
+    for (; *s; s++, x += 8) {
+        unsigned char c = (unsigned char)*s;
+        if (c < 32 || c > 127) c = '?';
+        const unsigned char *g = font8x16[c - 32];
+        for (int row = 0; row < 16; row++) {
+            unsigned char bits = g[row];
+            if (!bits) continue;
+            int py = y + row;
+            if (py < 0 || py >= dh) continue;
+            for (int col = 0; col < 8; col++)
+                if (bits & (0x80 >> col)) {
+                    int px = x + col;
+                    if (px >= 0 && px < dw) dst[(long)py * dw + px] = color;
+                }
+        }
+    }
+}
+static int text_w(const char *s) { return (int)strlen(s) * 8; }
+static void text_draw_clip(unsigned int *dst, int dw, int dh, int x, int y, unsigned int color, const char *s, int maxpx) {
+    char buf[256];
+    int maxc = maxpx / 8;
+    if (maxc > 255) maxc = 255;
+    if (maxc < 0) maxc = 0;
+    strncpy(buf, s ? s : "", (size_t)maxc);
+    buf[maxc] = 0;
+    text_draw(dst, dw, dh, x, y, color, buf);
+}
+
+/* ---------------- background (deep space + aurora ribbon) ---------------- */
+static unsigned int lerp_color(unsigned int a, unsigned int b, int t, int max) {
+    int r = (int)((a >> 16) & 0xff), g = (int)((a >> 8) & 0xff), bl = (int)(a & 0xff);
+    int r2 = (int)((b >> 16) & 0xff), g2 = (int)((b >> 8) & 0xff), b2 = (int)(b & 0xff);
+    r += (r2 - r) * t / max; g += (g2 - g) * t / max; bl += (b2 - bl) * t / max;
+    return ((unsigned int)r << 16) | ((unsigned int)g << 8) | (unsigned int)bl;
+}
+static void blend_px(unsigned int *dst, unsigned int c, int alpha /*0..255*/) {
+    unsigned int d = *dst;
+    int dr = (int)((d >> 16) & 0xff), dg = (int)((d >> 8) & 0xff), db = (int)(d & 0xff);
+    int sr = (int)((c >> 16) & 0xff), sg = (int)((c >> 8) & 0xff), sb = (int)(c & 0xff);
+    dr = (dr * (255 - alpha) + sr * alpha) / 255;
+    dg = (dg * (255 - alpha) + sg * alpha) / 255;
+    db = (db * (255 - alpha) + sb * alpha) / 255;
+    *dst = ((unsigned int)dr << 16) | ((unsigned int)dg << 8) | (unsigned int)db;
+}
+static double fsin(double x) {
+    /* small Taylor approximation for x in [-pi, pi] */
+    const double pi = 3.14159265358979;
+    while (x > pi) x -= 2 * pi;
+    while (x < -pi) x += 2 * pi;
+    double x2 = x * x;
+    return x * (1 - x2 / 6 + x2 * x2 / 120 - x2 * x2 * x2 / 5040);
+}
+static void make_background(void) {
+    bg = (unsigned int *)malloc((size_t)SW * SH * 4);
+    for (int y = 0; y < SH; y++) {
+        for (int x = 0; x < SW; x++) {
+            unsigned int c = lerp_color(0x070b1e, 0x121d47, y * 255 / SH, 255);
+            bg[(long)y * SW + x] = c;
+        }
+    }
+    /* aurora ribbons */
+    for (int pass = 0; pass < 3; pass++) {
+        unsigned int col = pass == 0 ? C_CYAN : (pass == 1 ? C_BLUE : C_PURPLE);
+        double amp = 34 + pass * 10;
+        double base = SH * (0.22 + pass * 0.09);
+        double freq = 0.006 + pass * 0.002;
+        double phase = pass * 1.7;
+        int thick = 46 - pass * 6;
+        for (int x = 0; x < SW; x++) {
+            int yc = (int)(base + amp * fsin(x * freq + phase) + 14 * fsin(x * freq * 2.7 + phase * 2));
+            for (int dy = -thick; dy <= thick; dy++) {
+                int y = yc + dy;
+                if (y < 0 || y >= SH) continue;
+                int a = (thick - abs(dy)) * 150 / thick;
+                if (a > 0) blend_px(&bg[(long)y * SW + x], col, a);
+            }
+        }
+    }
+    /* stars */
+    for (int i = 0; i < 140; i++) {
+        unsigned int h = (unsigned int)(i * 2654435761u);
+        int x = (int)(h % (unsigned int)SW);
+        int y = (int)((h >> 10) % (unsigned int)SH);
+        bg[(long)y * SW + x] = 0x9fb4ff;
+    }
+}
+
+/* ---------------- windows ---------------- */
+static void send_msg(int fd, unsigned int type, const int *v, const void *payload, unsigned int len) {
+    if (fd < 0) return;
+    agp_msg m;
+    memset(&m, 0, sizeof(m));
+    m.type = type;
+    if (v) memcpy(m.v, v, sizeof(m.v));
+    m.len = len;
+    ssize_t r = write(fd, &m, sizeof(m));
+    if (r == (ssize_t)sizeof(m) && len && payload) r = write(fd, payload, len);
+    (void)r;
+}
+
+static void win_destroy(int idx) {
+    if (idx < 0 || idx >= nwin) return;
+    Win *t = &wins[idx];
+    if (t->fd >= 0) close(t->fd);
+    free(t->surf);
+    for (int i = idx; i < nwin - 1; i++) wins[i] = wins[i + 1];
+    nwin--;
+    memset(&wins[nwin], 0, sizeof(Win));
+    if (drag_win == idx) drag_win = -1;
+    else if (drag_win > idx) drag_win--;
+    if (mouse_win == idx) mouse_win = -1;
+    else if (mouse_win > idx) mouse_win--;
+    if (mouse_down_win == idx) mouse_down_win = -1;
+    else if (mouse_down_win > idx) mouse_down_win--;
+}
+static void win_focus(int idx) {
+    if (idx < 0 || idx >= nwin - 1) return;
+    Win t = wins[idx];
+    for (int i = idx; i < nwin - 1; i++) wins[i] = wins[i + 1];
+    wins[nwin - 1] = t;
+    if (drag_win == idx) drag_win = nwin - 1;
+    else if (drag_win > idx) drag_win--;
+    if (mouse_win == idx) mouse_win = nwin - 1;
+    else if (mouse_win > idx) mouse_win--;
+    if (mouse_down_win == idx) mouse_down_win = nwin - 1;
+    else if (mouse_down_win > idx) mouse_down_win--;
+}
+static int win_new(int fd) {
+    if (nwin >= MAX_WIN) return -1;
+    Win *t = &wins[nwin];
+    memset(t, 0, sizeof(*t));
+    t->used = 1; t->fd = fd; t->x = 60 + (nwin % 6) * 26; t->y = 36 + (nwin % 6) * 20;
+    return nwin++;
+}
+static void win_geometry(Win *t, int w, int h) {
+    if (w < 220) w = 220;
+    if (w > SW - 20) w = SW - 20;
+    if (h < 120) h = 120;
+    if (h > SH - PANEL_H - 20) h = SH - PANEL_H - 20;
+    t->w = w; t->h = h;
+    t->cw = w; t->ch = h - TITLE_H;
+    if (t->x + t->w > SW - 6) t->x = SW - t->w - 6;
+    if (t->y + t->h > SH - PANEL_H - 6) t->y = SH - PANEL_H - t->h - 6;
+    if (t->x < 4) t->x = 4;
+    if (t->y < 4) t->y = 4;
+    free(t->surf);
+    t->surf = (unsigned int *)malloc((size_t)t->cw * t->ch * 4);
+    fill_rect(t->surf, t->cw, t->ch, 0, 0, t->cw, t->ch, C_WINBG);
+}
+
+static void process_msg(Win *t, int idx, agp_msg *m, const unsigned char *payload) {
+    char txt[600];
+    switch (m->type) {
+    case AGP_WIN_CREATE: {
+        int tl = (int)m->len; if (tl > 600) tl = 600;
+        memcpy(txt, payload, (size_t)tl); txt[tl] = 0;
+        snprintf(t->title, sizeof(t->title), "%s", txt[0] ? txt : "Window");
+        win_geometry(t, m->v[0], m->v[1]);
+        t->created = 1;
+        t->dirty = 1;
+        win_focus(idx);
+        break;
+    }
+    case AGP_FILL:
+        if (t->surf) fill_rect(t->surf, t->cw, t->ch, m->v[0], m->v[1], m->v[2], m->v[3], (unsigned int)m->v[4]);
+        t->dirty = 1;
+        break;
+    case AGP_TEXT: {
+        if (!t->surf) break;
+        int tl = (int)m->len; if (tl > 600) tl = 600;
+        memcpy(txt, payload, (size_t)tl); txt[tl] = 0;
+        text_draw(t->surf, t->cw, t->ch, m->v[0], m->v[1], (unsigned int)m->v[2], txt);
+        t->dirty = 1;
+        break;
+    }
+    case AGP_RECT: {
+        if (!t->surf) break;
+        int x = m->v[0], y = m->v[1], w = m->v[2], h = m->v[3], th = m->v[5];
+        unsigned int c = (unsigned int)m->v[4];
+        if (th < 1) th = 1;
+        fill_rect(t->surf, t->cw, t->ch, x, y, w, th, c);
+        fill_rect(t->surf, t->cw, t->ch, x, y + h - th, w, th, c);
+        fill_rect(t->surf, t->cw, t->ch, x, y, th, h, c);
+        fill_rect(t->surf, t->cw, t->ch, x + w - th, y, th, h, c);
+        t->dirty = 1;
+        break;
+    }
+    case AGP_FLUSH:
+        t->dirty = 1;
+        break;
+    case AGP_CLOSE:
+        win_destroy(idx);
+        break;
+    default: break;
+    }
+}
+
+static void client_readable(int idx) {
+    Win *t = &wins[idx];
+    for (;;) {
+        ssize_t n = read(t->fd, t->rbuf + t->rlen, sizeof(t->rbuf) - (size_t)t->rlen);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+            win_destroy(idx); return;
+        }
+        if (n == 0) { win_destroy(idx); return; }
+        t->rlen += (int)n;
+        /* process complete messages */
+        for (;;) {
+            if (t->rlen < (int)sizeof(agp_msg)) break;
+            agp_msg m;
+            memcpy(&m, t->rbuf, sizeof(m));
+            int need = (int)sizeof(m) + (int)m.len;
+            if (m.len > 800 || need > (int)sizeof(t->rbuf)) { win_destroy(idx); return; }
+            if (t->rlen < need) break;
+            process_msg(t, idx, &m, t->rbuf + sizeof(m));
+            if (idx >= nwin || !wins[idx].used) return; /* window destroyed while processing */
+            memmove(t->rbuf, t->rbuf + need, (size_t)(t->rlen - need));
+            t->rlen -= need;
+            if (nwin <= idx) return;
+            t = &wins[idx];
+        }
+        if (t->rlen == (int)sizeof(t->rbuf)) { win_destroy(idx); return; }
+    }
+}
+
+/* ---------------- apps ---------------- */
+static void add_app(const char *name, const char *exec) {
+    if (napps >= MAX_APPS) return;
+    for (int i = 0; i < napps; i++) if (strcmp(apps[i].exec, exec) == 0) return;
+    snprintf(apps[napps].name, sizeof(apps[napps].name), "%s", name);
+    snprintf(apps[napps].exec, sizeof(apps[napps].exec), "%s", exec);
+    napps++;
+}
+static void load_apps(void) {
+    add_app("Terminal", "/usr/bin/aurora-term");
+    add_app("Files", "/usr/bin/aurora-files");
+    add_app("Store", "/usr/bin/aurora-store");
+    add_app("Editor", "/usr/bin/aurora-edit");
+    add_app("Calculator", "/usr/bin/aurora-calc");
+    add_app("Settings", "/usr/bin/aurora-settings");
+    add_app("About", "/usr/bin/aurora-about");
+    DIR *d = opendir("/usr/share/applications");
+    if (!d) return;
+    struct dirent *de;
+    while ((de = readdir(d))) {
+        size_t l = strlen(de->d_name);
+        if (l < 8 || strcmp(de->d_name + l - 8, ".desktop") != 0) continue;
+        char path[512];
+        snprintf(path, sizeof(path), "/usr/share/applications/%s", de->d_name);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        char line[512], nm[64] = "", ex[200] = "";
+        while (fgets(line, sizeof(line), f)) {
+            size_t ll = strlen(line);
+            while (ll > 0 && (line[ll - 1] == '\n' || line[ll - 1] == '\r')) line[--ll] = 0;
+            if (strncmp(line, "Name=", 5) == 0 && !nm[0]) snprintf(nm, sizeof(nm), "%.63s", line + 5);
+            else if (strncmp(line, "Exec=", 5) == 0) snprintf(ex, sizeof(ex), "%.199s", line + 5);
+        }
+        fclose(f);
+        if (ex[0]) add_app(nm[0] ? nm : de->d_name, ex);
+    }
+    closedir(d);
+}
+static void launch_app(const char *exec) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        int dn = open("/dev/null", O_RDONLY);
+        if (dn >= 0) { dup2(dn, 0); if (dn > 2) close(dn); }
+        int lg = open("/var/log/aurora-apps.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (lg >= 0) { dup2(lg, 1); dup2(lg, 2); if (lg > 2) close(lg); }
+        setenv("HOME", "/home/aether", 1);
+        setenv("USER", "aether", 1);
+        setenv("PATH", "/usr/local/bin:/usr/bin:/bin:/sbin:/usr/sbin", 1);
+        setenv("LANG", "C.UTF-8", 1);
+        execl("/bin/sh", "sh", "-c", exec, (char *)NULL);
+        _exit(127);
+    }
+}
+
+/* ---------------- launcher layout & hit tests ---------------- */
+static int launcher_cols(void) {
+    int cols = (SW - 80) / 150;
+    if (cols < 1) cols = 1;
+    if (cols > 6) cols = 6;
+    return cols;
+}
+static void launcher_tile_rect(int i, int *x, int *y, int *w, int *h) {
+    int cols = launcher_cols();
+    int tw = 140, th = 108, gap = 10;
+    int gridw = cols * tw + (cols - 1) * gap;
+    int x0 = (SW - gridw) / 2;
+    int y0 = 80;
+    *x = x0 + (i % cols) * (tw + gap);
+    *y = y0 + (i / cols) * (th + gap);
+    *w = tw; *h = th;
+}
+
+/* ---------------- input ---------------- */
+static int key2ascii(unsigned short code, int shift) {
+    {
+        static const char *low = "qwertyuiop" "asdfghjkl" "zxcvbnm";
+        static const unsigned short codes[] = {
+            KEY_Q,KEY_W,KEY_E,KEY_R,KEY_T,KEY_Y,KEY_U,KEY_I,KEY_O,KEY_P,
+            KEY_A,KEY_S,KEY_D,KEY_F,KEY_G,KEY_H,KEY_J,KEY_K,KEY_L,
+            KEY_Z,KEY_X,KEY_C,KEY_V,KEY_B,KEY_N,KEY_M
+        };
+        for (int i = 0; i < 26; i++)
+            if (code == codes[i]) return shift ? low[i] - 32 : low[i];
+    }
+    switch (code) {
+    case KEY_1: return shift ? '!' : '1';
+    case KEY_2: return shift ? '@' : '2';
+    case KEY_3: return shift ? '#' : '3';
+    case KEY_4: return shift ? '$' : '4';
+    case KEY_5: return shift ? '%' : '5';
+    case KEY_6: return shift ? '^' : '6';
+    case KEY_7: return shift ? '&' : '7';
+    case KEY_8: return shift ? '*' : '8';
+    case KEY_9: return shift ? '(' : '9';
+    case KEY_0: return shift ? ')' : '0';
+    case KEY_SPACE: return ' ';
+    case KEY_ENTER: return AGP_KEY_ENTER;
+    case KEY_BACKSPACE: return AGP_KEY_BACKSPACE;
+    case KEY_ESC: return AGP_KEY_ESC;
+    case KEY_TAB: return AGP_KEY_TAB;
+    case KEY_UP: return AGP_KEY_UP;
+    case KEY_DOWN: return AGP_KEY_DOWN;
+    case KEY_LEFT: return AGP_KEY_LEFT;
+    case KEY_RIGHT: return AGP_KEY_RIGHT;
+    case KEY_MINUS: return shift ? '_' : '-';
+    case KEY_EQUAL: return shift ? '+' : '=';
+    case KEY_LEFTBRACE: return shift ? '{' : '[';
+    case KEY_RIGHTBRACE: return shift ? '}' : ']';
+    case KEY_SEMICOLON: return shift ? ':' : ';';
+    case KEY_APOSTROPHE: return shift ? '"' : '\'';
+    case KEY_GRAVE: return shift ? '~' : '`';
+    case KEY_BACKSLASH: return shift ? '|' : '\\';
+    case KEY_COMMA: return shift ? '<' : ',';
+    case KEY_DOT: return shift ? '>' : '.';
+    case KEY_SLASH: return shift ? '?' : '/';
+    case KEY_KPASTERISK: return '*';
+    case KEY_KPPLUS: return '+';
+    case KEY_KPMINUS: return '-';
+    case KEY_KPENTER: return AGP_KEY_ENTER;
+    case KEY_F2: return 1005;
+    default: return 0;
+    }
+}
+
+static void panel_task_rect(int i, int *x, int *w) {
+    *x = 100 + i * 146;
+    *w = 140;
+}
+
+static void key_press(int ch) {
+    if (launcher_open) {
+        if (ch == AGP_KEY_ESC) { launcher_open = 0; }
+        return;
+    }
+    if (nwin > 0) {
+        int v[6] = { ch, shift_state, 0, 0, 0, 0 };
+        send_msg(wins[nwin - 1].fd, AGP_EV_KEY, v, NULL, 0);
+    }
+}
+
+static void mouse_event(int type, int button) {
+    /* type: 0 move, 1 down, 2 up */
+    if (type == 0) {
+        if (drag_win >= 0 && drag_win < nwin) {
+            wins[drag_win].x = mx - drag_dx;
+            wins[drag_win].y = my - drag_dy;
+            if (wins[drag_win].y < 0) wins[drag_win].y = 0;
+            if (wins[drag_win].x < -wins[drag_win].w + 60) wins[drag_win].x = -wins[drag_win].w + 60;
+            if (wins[drag_win].x > SW - 60) wins[drag_win].x = SW - 60;
+            if (wins[drag_win].y > SH - PANEL_H - TITLE_H) wins[drag_win].y = SH - PANEL_H - TITLE_H;
+        } else if (mouse_win >= 0 && mouse_win < nwin) {
+            Win *t = &wins[mouse_win];
+            int rv[6] = { mx - t->x, my - (t->y + TITLE_H), 0, 0, 0, 0 };
+            if (rv[0] >= 0 && rv[0] < t->cw && rv[1] >= 0 && rv[1] < t->ch)
+                send_msg(t->fd, AGP_EV_MOUSE_MOVE, rv, NULL, 0);
+        }
+        return;
+    }
+    if (type == 1) { /* down */
+        if (launcher_open) {
+            for (int i = 0; i < napps; i++) {
+                int tx, ty, tw, th;
+                launcher_tile_rect(i, &tx, &ty, &tw, &th);
+                if (mx >= tx && mx < tx + tw && my >= ty && my < ty + th) {
+                    launcher_open = 0;
+                    launch_app(apps[i].exec);
+                    return;
+                }
+            }
+            launcher_open = 0;
+            return;
+        }
+        /* panel */
+        if (my >= SH - PANEL_H) {
+            if (mx >= 8 && mx < 92 && my >= SH - PANEL_H + 6 && my < SH - 6) {
+                launcher_open = !launcher_open;
+                return;
+            }
+            for (int i = 0; i < nwin; i++) {
+                int bx, bw;
+                panel_task_rect(i, &bx, &bw);
+                if (mx >= bx && mx < bx + bw && my >= SH - PANEL_H + 6) {
+                    if (i == nwin - 1 && !wins[i].minimized) win_focus(i);
+                    else { win_focus(i); wins[nwin - 1].minimized = 0; }
+                    return;
+                }
+            }
+            return;
+        }
+        /* windows top-down */
+        for (int i = nwin - 1; i >= 0; i--) {
+            Win *t = &wins[i];
+            if (t->minimized) continue;
+            if (mx >= t->x && mx < t->x + t->w && my >= t->y && my < t->y + t->h) {
+                /* close button */
+                if (mx >= t->x + t->w - 24 && my < t->y + TITLE_H) {
+                    int rv[6] = {0};
+                    send_msg(t->fd, AGP_EV_CLOSE, rv, NULL, 0);
+                    win_destroy(i);
+                    return;
+                }
+                win_focus(i);
+                t = &wins[nwin - 1];
+                if (my < t->y + TITLE_H) {
+                    drag_win = nwin - 1;
+                    drag_dx = mx - t->x;
+                    drag_dy = my - t->y;
+                } else {
+                    int rv[6] = { mx - t->x, my - (t->y + TITLE_H), button, 0, 0, 0 };
+                    mouse_win = nwin - 1;
+                    mouse_down_win = nwin - 1;
+                    if (rv[0] >= 0 && rv[0] < t->cw && rv[1] >= 0 && rv[1] < t->ch)
+                        send_msg(t->fd, AGP_EV_MOUSE_DOWN, rv, NULL, 0);
+                }
+                return;
+            }
+        }
+    } else if (type == 2) { /* up */
+        drag_win = -1;
+        if (mouse_down_win >= 0 && mouse_down_win < nwin) {
+            Win *t = &wins[mouse_down_win];
+            int rv[6] = { mx - t->x, my - (t->y + TITLE_H), 0, 0, 0, 0 };
+            send_msg(t->fd, AGP_EV_MOUSE_UP, rv, NULL, 0);
+        }
+        mouse_down_win = -1;
+    }
+}
+
+static void handle_evdev(int idx) {
+    struct input_event ie;
+    while (read(evfds[idx], &ie, sizeof(ie)) == (ssize_t)sizeof(ie)) {
+        if (ie.type == EV_KEY) {
+            if (ie.code == KEY_LEFTSHIFT || ie.code == KEY_RIGHTSHIFT) shift_state = ie.value ? 1 : 0;
+            else if (ie.value == 1) {
+                int ch = key2ascii(ie.code, shift_state);
+                if (ch) key_press(ch);
+            }
+        } else if (ie.type == EV_REL) {
+            if (ie.code == REL_X) { mx += ie.value; if (mx < 0) mx = 0; if (mx >= SW) mx = SW - 1; if (ie.value) mouse_event(0, 0); }
+            else if (ie.code == REL_Y) { my += ie.value; if (my < 0) my = 0; if (my >= SH) my = SH - 1; if (ie.value) mouse_event(0, 0); }
+        } else if (ie.type == EV_ABS) {
+            int maxx = absxmax[idx] > 0 ? absxmax[idx] : 32767;
+            int maxy = absymax[idx] > 0 ? absymax[idx] : 32767;
+            if (ie.code == ABS_X) { mx = ie.value * (SW - 1) / maxx; mouse_event(0, 0); }
+            else if (ie.code == ABS_Y) { my = ie.value * (SH - 1) / maxy; mouse_event(0, 0); }
+        }
+        if (ie.type == EV_KEY && ie.value == 1 && (ie.code == BTN_LEFT || ie.code == BTN_TOUCH)) {
+            mouse_event(1, 1);
+        }
+        if (ie.type == EV_KEY && ie.value == 0 && (ie.code == BTN_LEFT || ie.code == BTN_TOUCH)) {
+            mouse_event(2, 1);
+        }
+    }
+}
+
+/* ---------------- render ---------------- */
+static const unsigned int tile_palette[] = { 0x2f6bff, 0x7d4dff, 0x00a3c4, 0x2fa36b, 0xc45a9c, 0xc47a2f, 0x3b58c9 };
+static void render(void) {
+    memcpy(screen, bg, (size_t)SW * SH * 4);
+    if (launcher_open) {
+        fill_rect(screen, SW, SH, 0, 0, SW, SH, 0x05081a);
+        /* subtle re-blend: dim bg */
+        for (int i = 0; i < SW * SH; i++) {
+            unsigned int d = screen[i], b = bg[i];
+            screen[i] = lerp_color(b, d, 150, 255);
+        }
+    }
+    for (int i = 0; i < nwin; i++) {
+        Win *t = &wins[i];
+        if (t->minimized || !t->created) continue;
+        int active = (i == nwin - 1);
+        fill_rect(screen, SW, SH, t->x + 4, t->y + 4, t->w, t->h, 0x050816);
+        fill_rect(screen, SW, SH, t->x, t->y, t->w, t->h, active ? C_TITLE : C_TITLE_IDLE);
+        if (t->surf) blit_rect(screen, SW, SH, t->x, t->y + TITLE_H, t->surf, t->cw, 0, 0, t->cw, t->ch);
+        /* border */
+        unsigned int bc = active ? C_BLUE : 0x2a3766;
+        fill_rect(screen, SW, SH, t->x, t->y, t->w, 1, bc);
+        fill_rect(screen, SW, SH, t->x, t->y + t->h - 1, t->w, 1, bc);
+        fill_rect(screen, SW, SH, t->x, t->y, 1, t->h, bc);
+        fill_rect(screen, SW, SH, t->x + t->w - 1, t->y, 1, t->h, bc);
+        /* title bar decorations */
+        fill_rect(screen, SW, SH, t->x + 8, t->y + 8, 8, 8, active ? C_CYAN : C_BLUE);
+        text_draw_clip(screen, SW, SH, t->x + 22, t->y + 4, C_TEXT, t->title, t->w - 60);
+        /* close button */
+        fill_rect(screen, SW, SH, t->x + t->w - 22, t->y + 4, 18, 16, active ? 0x8c2f4a : 0x3a2a44);
+        text_draw(screen, SW, SH, t->x + t->w - 18, t->y + 4, C_TEXT, "x");
+    }
+    /* panel */
+    int py = SH - PANEL_H;
+    fill_rect(screen, SW, SH, 0, py, SW, PANEL_H, C_PANEL);
+    fill_rect(screen, SW, SH, 0, py, SW, 1, C_BLUE);
+    /* start button */
+    fill_rect(screen, SW, SH, 8, py + 6, 84, 28, C_BLUE);
+    fill_rect(screen, SW, SH, 8, py + 6, 84, 2, C_CYAN);
+    text_draw(screen, SW, SH, 18, py + 12, C_TEXT, "Aether");
+    /* task buttons */
+    for (int i = 0; i < nwin && i < 6; i++) {
+        int bx, bw;
+        panel_task_rect(i, &bx, &bw);
+        if (bx + bw > SW - 100) break;
+        int active = (i == nwin - 1);
+        fill_rect(screen, SW, SH, bx, py + 6, bw, 28, active ? 0x24346e : 0x182252);
+        fill_rect(screen, SW, SH, bx, py + 6, 3, 28, active ? C_CYAN : 0x3a4a8a);
+        text_draw_clip(screen, SW, SH, bx + 10, py + 12, C_TEXT, wins[i].title, bw - 16);
+    }
+    /* clock */
+    time_t now = time(NULL);
+    struct tm *tm = localtime(&now);
+    char ck[16];
+    snprintf(ck, sizeof(ck), "%02d:%02d", tm->tm_hour, tm->tm_min);
+    text_draw(screen, SW, SH, SW - 60, py + 12, C_TEXT, ck);
+
+    if (launcher_open) {
+        text_draw(screen, SW, SH, 40, 30, C_CYAN, "Aether");
+        text_draw(screen, SW, SH, 40 + text_w("Aether") + 12, 30, C_MUTED, "Launcher  -  Esc to close");
+        for (int i = 0; i < napps; i++) {
+            int tx, ty, tw, th;
+            launcher_tile_rect(i, &tx, &ty, &tw, &th);
+            fill_rect(screen, SW, SH, tx, ty, tw, th, 0x121c44);
+            fill_rect(screen, SW, SH, tx, ty, tw, 1, 0x2c3f86);
+            fill_rect(screen, SW, SH, tx, ty + th - 1, tw, 1, 0x2c3f86);
+            unsigned int ic = tile_palette[i % (int)(sizeof(tile_palette) / sizeof(tile_palette[0]))];
+            fill_rect(screen, SW, SH, tx + (tw - 52) / 2, ty + 14, 52, 52, ic);
+            char ini[2] = { apps[i].name[0] ? apps[i].name[0] : '?', 0 };
+            text_draw(screen, SW, SH, tx + (tw - 8) / 2, ty + 30, 0xffffff, ini);
+            int nw_ = (int)strlen(apps[i].name) * 8;
+            text_draw_clip(screen, SW, SH, tx + (tw - nw_) / 2, ty + 76, C_TEXT, apps[i].name, tw - 10);
+        }
+    }
+    /* pointer */
+    for (int yy = 0; yy < 12; yy++) {
+        for (int xx = 0; xx < 8; xx++) {
+            if (xx <= yy / 2 && !(xx == 0 && yy > 0)) {
+                int px = mx + xx, pyy = my + yy;
+                if (px >= 0 && px < SW && pyy >= 0 && pyy < SH) {
+                    if (xx == 0 || yy - xx * 2 < 2) screen[(long)pyy * SW + px] = 0xffffff;
+                }
+            }
+        }
+    }
+}
+
+static void present(void) {
+    if (fake || !fbmem) return;
+    if (fb_bpp == 32) {
+        for (int y = 0; y < SH; y++)
+            memcpy(fbmem + (long)y * fb_line + 0, screen + (long)y * SW, (size_t)SW * 4);
+    } else if (fb_bpp == 16) {
+        unsigned short *d = (unsigned short *)fbmem;
+        int stride = fb_line / 2;
+        for (int y = 0; y < SH; y++)
+            for (int x = 0; x < SW; x++) {
+                unsigned int c = screen[(long)y * SW + x];
+                unsigned int r = (c >> 19) & 0x1f, g = (c >> 10) & 0x3f, b = (c >> 3) & 0x1f;
+                d[(long)y * stride + x] = (unsigned short)((r << 11) | (g << 5) | b);
+            }
+    }
+}
+
+static void write_ppm(const char *path) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    fprintf(f, "P6\n%d %d\n255\n", SW, SH);
+    for (int i = 0; i < SW * SH; i++) {
+        unsigned int c = screen[i];
+        unsigned char rgb[3] = { (unsigned char)(c >> 16), (unsigned char)(c >> 8), (unsigned char)c };
+        fwrite(rgb, 1, 3, f);
+    }
+    fclose(f);
+    fprintf(stderr, "aurora-desktop: screenshot saved to %s (%dx%d)\n", path, SW, SH);
+}
+
+/* ---------------- setup ---------------- */
+static void setup_display(void) {
+    const char *fke = getenv("AURORA_FAKE");
+    fake = (fke && *fke && strcmp(fke, "0") != 0) ? 1 : 0;
+    if (fake) {
+        const char *w = getenv("AURORA_W"), *h = getenv("AURORA_H");
+        if (w) SW = atoi(w);
+        if (h) SH = atoi(h);
+        screen = (unsigned int *)malloc((size_t)SW * SH * 4);
+        return;
+    }
+    fbfd = open("/dev/fb0", O_RDWR);
+    if (fbfd < 0) { fprintf(stderr, "aurora-desktop: cannot open /dev/fb0: %s\n", strerror(errno)); exit(1); }
+    struct fb_var_screeninfo vi;
+    struct fb_fix_screeninfo fi;
+    if (ioctl(fbfd, FBIOGET_VSCREENINFO, &vi) < 0 || ioctl(fbfd, FBIOGET_FSCREENINFO, &fi) < 0) {
+        perror("aurora-desktop: fb ioctl"); exit(1);
+    }
+    SW = (int)vi.xres; SH = (int)vi.yres; fb_bpp = (int)vi.bits_per_pixel; fb_line = (int)fi.line_length;
+    fb_size = fb_line * SH;
+    if (fb_size <= 0) fb_size = SW * SH * 4;
+    fbmem = (unsigned char *)mmap(NULL, (size_t)fb_size, PROT_READ | PROT_WRITE, MAP_SHARED, fbfd, 0);
+    if (fbmem == MAP_FAILED) { perror("aurora-desktop: mmap fb"); exit(1); }
+    screen = (unsigned int *)malloc((size_t)SW * SH * 4);
+    fprintf(stderr, "aurora-desktop: fbdev %dx%d %dbpp stride=%d\n", SW, SH, fb_bpp, fb_line);
+}
+
+static void setup_input(void) {
+    if (fake) return;
+    DIR *d = opendir("/dev/input");
+    if (!d) return;
+    struct dirent *de;
+    while ((de = readdir(d)) && nev < MAX_EVFDS) {
+        if (strncmp(de->d_name, "event", 5) != 0) continue;
+        char path[256];
+        snprintf(path, sizeof(path), "/dev/input/%s", de->d_name);
+        int fd = open(path, O_RDWR | O_NONBLOCK);
+        if (fd < 0) fd = open(path, O_RDONLY | O_NONBLOCK);
+        if (fd < 0) continue;
+        struct input_absinfo ai;
+        if (ioctl(fd, EVIOCGABS(ABS_X), &ai) == 0 && ai.maximum > 0) absxmax[nev] = ai.maximum;
+        if (ioctl(fd, EVIOCGABS(ABS_Y), &ai) == 0 && ai.maximum > 0) absymax[nev] = ai.maximum;
+        evfds[nev++] = fd;
+    }
+    closedir(d);
+    fprintf(stderr, "aurora-desktop: %d input device(s)\n", nev);
+}
+
+static void setup_socket(void) {
+    const char *sp = getenv("AURORA_SOCK");
+    if (!sp || !*sp) sp = AGP_SOCK_DEFAULT;
+    unlink(sp);
+    listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (listen_fd < 0) { perror("aurora-desktop: socket"); exit(1); }
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof(a));
+    a.sun_family = AF_UNIX;
+    strncpy(a.sun_path, sp, sizeof(a.sun_path) - 1);
+    if (bind(listen_fd, (struct sockaddr *)&a, sizeof(a)) < 0) { perror("aurora-desktop: bind"); exit(1); }
+    chmod(sp, 0666);
+    listen(listen_fd, 16);
+}
+
+int main(void) {
+    signal(SIGTERM, on_sig);
+    signal(SIGINT, on_sig);
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGCHLD, SIG_IGN);
+    shot_path = getenv("AURORA_SHOT");
+    demo_mode = getenv("AURORA_DEMO") && *getenv("AURORA_DEMO") ? atoi(getenv("AURORA_DEMO")) : 0;
+    setup_display();
+    make_background();
+    load_apps();
+    setup_socket();
+    setup_input();
+    render();
+    present();
+    fprintf(stderr, "AURORA_READY %dx%d apps=%d wins=%d\n", SW, SH, napps, nwin);
+    fflush(stderr);
+    printf("AURORA_READY\n");
+    fflush(stdout);
+    {
+        int cfd = open("/dev/console", O_WRONLY | O_NOCTTY);
+        if (cfd >= 0) { ssize_t r = write(cfd, "AURORA_READY\n", 13); (void)r; close(cfd); }
+    }
+
+    int frame = 0;
+    int demo_launched = 0;
+    while (g_run) {
+        struct pollfd pfds[2 + MAX_WIN + MAX_EVFDS];
+        int nf = 0;
+        int idx_map[2 + MAX_WIN + MAX_EVFDS]; /* >=0: win idx, -1 listen, -2 evdev (use map2) */
+        int idx_map2[2 + MAX_WIN + MAX_EVFDS];
+        pfds[nf].fd = listen_fd; pfds[nf].events = POLLIN; pfds[nf].revents = 0; idx_map[nf] = -1; idx_map2[nf] = 0; nf++;
+        for (int i = 0; i < nwin; i++) {
+            pfds[nf].fd = wins[i].fd; pfds[nf].events = POLLIN; pfds[nf].revents = 0;
+            idx_map[nf] = i; idx_map2[nf] = 0; nf++;
+        }
+        for (int i = 0; i < nev; i++) {
+            pfds[nf].fd = evfds[i]; pfds[nf].events = POLLIN; pfds[nf].revents = 0;
+            idx_map[nf] = -2; idx_map2[nf] = i; nf++;
+        }
+        int pr = poll(pfds, (nfds_t)nf, 30);
+        int dirty = 0;
+        if (pr > 0) {
+            for (int i = 0; i < nf; i++) {
+                if (!(pfds[i].revents & (POLLIN | POLLHUP | POLLERR))) continue;
+                if (idx_map[i] == -1) {
+                    int cfd = accept(listen_fd, NULL, NULL);
+                    if (cfd >= 0) {
+                        fcntl(cfd, F_SETFL, fcntl(cfd, F_GETFL) | O_NONBLOCK);
+                        if (win_new(cfd) < 0) close(cfd);
+                        dirty = 1;
+                    }
+                } else if (idx_map[i] >= 0) {
+                    /* win index may shift if a prior fd event destroyed a window; verify fd */
+                    int wi = idx_map[i];
+                    if (wi < nwin && wins[wi].fd == pfds[i].fd) { client_readable(wi); dirty = 1; }
+                    else {
+                        for (int k = 0; k < nwin; k++) if (wins[k].fd == pfds[i].fd) { client_readable(k); dirty = 1; break; }
+                    }
+                } else {
+                    int evi = idx_map2[i];
+                    if (evi < nev) { handle_evdev(evi); dirty = 1; }
+                }
+            }
+        }
+        for (int i = 0; i < nwin; i++) if (wins[i].dirty) { dirty = 1; wins[i].dirty = 0; }
+        time_t now = time(NULL);
+        struct tm *tm = localtime(&now);
+        if (tm->tm_min != clock_last_min) { clock_last_min = tm->tm_min; dirty = 1; }
+        if (dirty) { render(); present(); }
+        frame++;
+        if (demo_mode) {
+            if (!demo_launched && frame == 10) {
+                demo_launched = 1;
+                const char *appexec = getenv("AURORA_DEMO_APP");
+                if (!appexec || !*appexec) appexec = "/usr/bin/aurora-about";
+                launch_app(appexec);
+                /* open launcher too if requested */
+                if (getenv("AURORA_DEMO_LAUNCHER")) launcher_open = 1;
+                dirty = 1;
+            }
+            if (frame == 70) {
+                if (shot_path && *shot_path) write_ppm(shot_path);
+                break;
+            }
+        }
+    }
+    for (int i = 0; i < nwin; i++) win_destroy(0);
+    if (listen_fd >= 0) close(listen_fd);
+    return 0;
+}

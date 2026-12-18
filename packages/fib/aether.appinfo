@@ -1,0 +1,11 @@
+type=application
+id=org.aether.fib
+name=Fibonacci
+name.zh=斐波那契
+version=1.0.0
+mode=bytecode
+entry=code/app.abc
+category=Development
+description=Fibonacci numbers via AetherRT bytecode
+description.zh=字节码斐波那契演示
+permissions=gui

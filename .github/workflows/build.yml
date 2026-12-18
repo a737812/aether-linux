@@ -1,0 +1,85 @@
+name: Build Aether Linux
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bison flex bc libssl-dev libelf-dev libncurses-dev \
+            cpio gzip xz-utils bzip2 xorriso mtools grub-pc-bin grub-efi-amd64-bin \
+            grub-common qemu-system-x86 zlib1g-dev ca-certificates curl
+
+      - name: Cache source tarballs
+        uses: actions/cache@v4
+        with:
+          path: work/dl
+          key: aether-dl-v1
+
+      - name: Build Linux kernel (6.6 LTS)
+        run: bash scripts/build-kernel.sh
+
+      - name: Build BusyBox (static)
+        run: bash scripts/build-busybox.sh
+
+      - name: Build TinyCC
+        run: bash scripts/build-tcc.sh
+
+      - name: Build Aether components
+        run: bash scripts/build-system.sh
+
+      - name: Build example packages (.asp / .axp)
+        run: bash scripts/build-packages.sh
+
+      - name: Assemble rootfs + initrd
+        run: bash scripts/mkrootfs.sh
+
+      - name: Chroot self-test (abcc / avm / aot / tcc / aet)
+        run: sudo bash scripts/chroot-test.sh out/rootfs
+
+      - name: Build ISO
+        run: bash scripts/mkiso.sh
+
+      - name: QEMU smoke test (boot to Aurora Desktop)
+        run: bash scripts/smoke-test.sh out/aether-linux-0.1.0-x86_64.iso
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: aether-linux-0.1.0-x86_64
+          path: |
+            out/aether-linux-0.1.0-x86_64.iso
+            out/initrd.cpio.gz
+            out/screens/desktop.png
+            out/serial.log
+            out/repo/*.asp
+            out/repo/*.axp
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            out/aether-linux-0.1.0-x86_64.iso \
+            out/screens/desktop.png \
+            out/serial.log \
+            out/repo/hello.axp out/repo/fib.axp out/repo/native-hello.axp out/repo/aether-welcome.asp \
+            --title "Aether Linux ${GITHUB_REF_NAME}" \
+            --notes "Aether Linux 0.1.0 \"Aurora\" — own init (aetherd), package manager (aet) with .asp/.axp, ART-like runtime (AetherRT .abc/.oat), Aurora Desktop. Bootable x86_64 ISO, built by GitHub Actions."

@@ -1,0 +1,11 @@
+#!/bin/sh
+# aether-welcome — Aether Linux welcome tool (.asp software package example)
+echo "  AETHER LINUX 0.1.0 'Aurora'"
+echo "  ----------------------------"
+cat /etc/aether/version 2>/dev/null
+grep -E '^(PRETTY_NAME|HOME_URL)=' /etc/os-release 2>/dev/null
+echo "  kernel: $(uname -srm 2>/dev/null)"
+echo "  init:   aetherd (PID 1)"
+echo "  desktop: Aurora Desktop"
+echo "  packages:"
+aet list 2>/dev/null || echo "    (aet not found in PATH)"

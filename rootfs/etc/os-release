@@ -1,0 +1,10 @@
+NAME="Aether Linux"
+ID=aether
+ID_LIKE=linux
+VERSION_ID="0.1.0"
+VERSION="0.1.0 (Aurora)"
+VERSION_CODENAME=aurora
+PRETTY_NAME="Aether Linux 0.1.0 (Aurora)"
+HOME_URL="https://github.com/a737812/aether-linux"
+SUPPORT_URL="https://github.com/a737812/aether-linux/issues"
+BUG_REPORT_URL="https://github.com/a737812/aether-linux/issues"

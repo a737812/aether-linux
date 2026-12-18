@@ -1,0 +1,7 @@
+export PATH=/usr/local/bin:/usr/bin:/bin:/sbin:/usr/sbin
+export HOME=${HOME:-/root}
+export TERM=${TERM:-linux}
+export LANG=C.UTF-8
+PS1='aether:\w\$ '
+cd "$HOME" 2>/dev/null || true
+if [ -f /etc/motd ] && [ -t 0 ]; then cat /etc/motd; fi

@@ -1,0 +1,31 @@
+/* org.aether.hello — Aether-C bytecode GUI demo (.axp, mode=bytecode) */
+int main() {
+  int fd = gui_open("Hello Aether", 440, 240);
+  if (fd < 0) {
+    print("hello: cannot connect to Aurora desktop");
+    return 1;
+  }
+  print("hello: window opened (bytecode app)");
+  string msg = "Hello from Aether bytecode!";
+  int t = 0;
+  while (t < 2000) {
+    gui_fill(fd, 0, 0, 440, 240, 0x121a36);
+    gui_fill(fd, 0, 0, 440, 28, 0x1b2450);
+    gui_text(fd, 10, 6, 0x7df9ff, "org.aether.hello  -  bytecode app");
+    gui_text(fd, 20, 56, 0xe8ecff, msg);
+    gui_text(fd, 20, 86, 0x8b96c8, "Compiled by abcc to .abc,");
+    gui_text(fd, 20, 106, 0x8b96c8, "translated by aot to native .oat on install.");
+    gui_text(fd, 20, 140, 0x8b96c8, "Press Esc to close");
+    gui_fill(fd, 20, 180, 120, 4, 0x5b8cff);
+    gui_fill(fd, 140, 180, 120, 4, 0xb66bff);
+    gui_fill(fd, 260, 180, 160, 4, 0x7df9ff);
+    gui_flush(fd);
+    int ev = gui_poll(fd);
+    if (ev == 5) { break; }
+    if (ev == 1 && gui_evt_a(fd) == 27) { break; }
+    sleep_ms(30);
+    t = t + 1;
+  }
+  gui_close(fd);
+  return 0;
+}

@@ -1,0 +1,6 @@
+work/
+out/
+system/build/
+*.o
+*.ppm
+__pycache__/

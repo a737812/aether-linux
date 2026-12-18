@@ -1,0 +1,30 @@
+/* org.aether.fib — bytecode GUI demo: prints Fibonacci numbers, uses arrays + recursion */
+int fib(int n) {
+  if (n < 2) { return n; }
+  return fib(n - 1) + fib(n - 2);
+}
+int main() {
+  int fd = gui_open("Fibonacci", 420, 400);
+  if (fd < 0) { print("fib: no Aurora desktop"); return 1; }
+  int vals[16];
+  for (int i = 0; i < 16; i = i + 1) { vals[i] = fib(i); }
+  int t = 0;
+  while (t < 3000) {
+    gui_fill(fd, 0, 0, 420, 400, 0x0e1533);
+    gui_fill(fd, 0, 0, 420, 28, 0x1b2450);
+    gui_text(fd, 10, 6, 0x7df9ff, "org.aether.fib  -  bytecode + AOT");
+    for (int i = 0; i < 16; i = i + 1) {
+      string s = "fib(" + to_str(i) + ") = " + to_str(vals[i]);
+      gui_text(fd, 24, 44 + i * 18, 0xe8ecff, s);
+    }
+    gui_text(fd, 24, 360, 0x8b96c8, "Esc to close");
+    gui_flush(fd);
+    int ev = gui_poll(fd);
+    if (ev == 5) { break; }
+    if (ev == 1 && gui_evt_a(fd) == 27) { break; }
+    sleep_ms(30);
+    t = t + 1;
+  }
+  gui_close(fd);
+  return 0;
+}
