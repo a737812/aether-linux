@@ -12,13 +12,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <dirent.h>
 #include <errno.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 
-#define VERSION "0.1.0"
+#define VERSION "0.2.0"
 
 static const char *g_root = "";
 static char g_rootbuf[512];
@@ -307,8 +308,101 @@ static int cmd_build(int argc, char **argv) {
     return rc == 0 ? 0 : 1;
 }
 
-/* ---------------- repo helpers ---------------- */
-static int repo_index_lines(char lines[][512], int max) {
+/* ---------------- repo helpers (local dirs + remote HTTP sources) ---------------- */
+static int is_url(const char *s) { return strncmp(s, "http://", 7) == 0 || strncmp(s, "https://", 8) == 0; }
+
+static int http_get(const char *url, const char *out) {
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        int dn = open("/dev/null", O_WRONLY);
+        if (dn >= 0) { dup2(dn, 1); dup2(dn, 2); if (dn > 2) close(dn); }
+        execlp("wget", "wget", "-q", "-T", "25", "-t", "2", "-O", out, url, (char *)NULL);
+        execlp("curl", "curl", "-fsSL", "--connect-timeout", "20", "--max-time", "120", "-o", out, url, (char *)NULL);
+        _exit(127);
+    }
+    int st = 0;
+    waitpid(pid, &st, 0);
+    return (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : -1;
+}
+
+static unsigned url_hash(const char *s) {
+    unsigned h = 5381;
+    for (; *s; s++) h = h * 33u + (unsigned char)*s;
+    return h;
+}
+static void remote_cache_path(const char *url, char *out, size_t outsz) {
+    snprintf(out, outsz, "%s/remote/r%08x/index.txt", rp("/var/lib/aet"), url_hash(url));
+}
+
+/* remote URLs from $AET_REMOTE (comma separated) and /etc/aether/repo.conf (one per line) */
+static int remote_urls(char urls[][200], int max) {
+    int n = 0;
+    const char *env = getenv("AET_REMOTE");
+    if (env && *env) {
+        char buf[1024];
+        snprintf(buf, sizeof(buf), "%s", env);
+        char *save = NULL;
+        for (char *u = strtok_r(buf, ",", &save); u && n < max; u = strtok_r(NULL, ",", &save)) {
+            while (*u == ' ') u++;
+            if (*u) snprintf(urls[n++], 200, "%s", u);
+        }
+    }
+    FILE *f = fopen(rp("/etc/aether/repo.conf"), "r");
+    if (f) {
+        char line[260];
+        while (fgets(line, sizeof(line), f) && n < max) {
+            size_t l = strlen(line);
+            while (l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r' || line[l - 1] == ' ')) line[--l] = 0;
+            if (!l || line[0] == '#') continue;
+            if (is_url(line)) snprintf(urls[n++], 200, "%s", line);
+        }
+        fclose(f);
+    }
+    return n;
+}
+
+static int cmd_update(void) {
+    char urls[16][200];
+    int n = remote_urls(urls, 16);
+    if (!n) { printf("aet: no remote repositories configured\n"); return 0; }
+    int ok = 0;
+    for (int i = 0; i < n; i++) {
+        char cache[600], url[400], tmp[700], dir[600];
+        remote_cache_path(urls[i], cache, sizeof(cache));
+        snprintf(dir, sizeof(dir), "%s", cache);
+        char *sl = strrchr(dir, '/');
+        if (sl) *sl = 0;
+        mkdir_p(dir);
+        snprintf(url, sizeof(url), "%s/index.txt", urls[i]);
+        snprintf(tmp, sizeof(tmp), "%s.tmp", cache);
+        unlink(tmp);
+        if (http_get(url, tmp) == 0 && access(tmp, R_OK) == 0) {
+            rename(tmp, cache);
+            printf("aet: updated %s\n", urls[i]);
+            ok++;
+        } else {
+            unlink(tmp);
+            fprintf(stderr, "aet: failed to fetch %s\n", url);
+        }
+    }
+    return ok > 0 ? 0 : 1;
+}
+
+static int remotes_have_cache(void) {
+    char urls[16][200];
+    int n = remote_urls(urls, 16);
+    for (int i = 0; i < n; i++) {
+        char c[600];
+        remote_cache_path(urls[i], c, sizeof(c));
+        if (access(c, R_OK) == 0) return 1;
+    }
+    return 0;
+}
+
+/* index line format: name|kind|version|description|filename[|sha256]
+ * lines are returned prefixed with "<repo dir or URL>|" */
+static int repo_index_lines(char lines[][768], int max) {
     int n = 0;
     const char *dirs = getenv("AET_REPO");
     char repodirs[1024];
@@ -327,8 +421,24 @@ static int repo_index_lines(char lines[][512], int max) {
             size_t l = strlen(line);
             while (l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = 0;
             if (!l || line[0] == '#') continue;
-            /* prefix with repo dir: index uses name|kind|version|desc|filename */
-            snprintf(lines[n], 512, "%s|%s", d, line);
+            snprintf(lines[n], 768, "%s|%s", d, line);
+            n++;
+        }
+        fclose(f);
+    }
+    char urls[16][200];
+    int nu = remote_urls(urls, 16);
+    for (int i = 0; i < nu && n < max; i++) {
+        char cache[600];
+        remote_cache_path(urls[i], cache, sizeof(cache));
+        FILE *f = fopen(cache, "r");
+        if (!f) continue;
+        char line[512];
+        while (fgets(line, sizeof(line), f) && n < max) {
+            size_t l = strlen(line);
+            while (l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = 0;
+            if (!l || line[0] == '#') continue;
+            snprintf(lines[n], 768, "%s|%s", urls[i], line);
             n++;
         }
         fclose(f);
@@ -337,12 +447,14 @@ static int repo_index_lines(char lines[][512], int max) {
 }
 
 static int install_file(const char *path, int depth);
+static int install_named(const char *name, int depth);
 
-static int find_in_repo(const char *name, char *out, size_t outsz) {
-    static char lines[256][512];
+static int find_in_repo(const char *name, char *out, size_t outsz, char *sha_out, size_t shasz) {
+    static char lines[256][768];
     int n = repo_index_lines(lines, 256);
+    if (sha_out && shasz) sha_out[0] = 0;
     for (int i = 0; i < n; i++) {
-        char cp[512];
+        char cp[768];
         snprintf(cp, sizeof(cp), "%s", lines[i]);
         char *save = NULL;
         char *dir = strtok_r(cp, "|", &save);
@@ -351,12 +463,46 @@ static int find_in_repo(const char *name, char *out, size_t outsz) {
         strtok_r(NULL, "|", &save); /* version */
         strtok_r(NULL, "|", &save); /* description */
         char *file = strtok_r(NULL, "|", &save);
+        char *sha = strtok_r(NULL, "|", &save);
         if (dir && nm && file && strcmp(nm, name) == 0) {
             snprintf(out, outsz, "%s/%s", dir, file);
+            if (sha && sha_out && shasz) snprintf(sha_out, shasz, "%s", sha);
             return 1;
         }
     }
     return 0;
+}
+
+/* resolve a package name from local repos or remote caches, download if remote, then install.
+ * returns -1 if not found, 0 ok, 1 error */
+static int install_named(const char *name, int depth) {
+    char fpath[1200], sha[80];
+    if (!find_in_repo(name, fpath, sizeof(fpath), sha, sizeof(sha))) return -1;
+    if (!is_url(fpath)) return install_file(fpath, depth);
+    const char *sl = strrchr(fpath, '/');
+    char base[200];
+    snprintf(base, sizeof(base), "%s", sl ? sl + 1 : "package");
+    char dl[700];
+    snprintf(dl, sizeof(dl), "%s/downloads/%s", rp("/var/lib/aet"), base);
+    mkdir_p(rp("/var/lib/aet/downloads"));
+    printf("aet: downloading %s\n", fpath);
+    if (http_get(fpath, dl) != 0) {
+        fprintf(stderr, "aet: download failed: %s\n", fpath);
+        return 1;
+    }
+    if (sha[0]) {
+        size_t sz = 0;
+        unsigned char *data = read_file(dl, &sz);
+        char got[65] = "";
+        if (data) { sha256_hex(data, sz, got); free(data); }
+        if (strcmp(got, sha) != 0) {
+            fprintf(stderr, "aet: sha256 mismatch for %s (index says %s, got %s)\n", base, sha, got);
+            unlink(dl);
+            return 1;
+        }
+        printf("aet: sha256 verified (%s)\n", base);
+    }
+    return install_file(dl, depth);
 }
 
 static void ensure_deps(EntryList *l, int depth, int *failed) {
@@ -368,14 +514,17 @@ static void ensure_deps(EntryList *l, int depth, int *failed) {
         if (!*d) continue;
         if (db_find(d, NULL)) continue;
         if (depth > 8) { fprintf(stderr, "aet: dependency recursion too deep (%s)\n", d); *failed = 1; return; }
-        char fpath[1024];
-        if (!find_in_repo(d, fpath, sizeof(fpath))) {
+        printf("aet: resolving dependency %s ...\n", d);
+        int r = install_named(d, depth + 1);
+        if (r == -1) {
+            if (!remotes_have_cache()) { cmd_update(); r = install_named(d, depth + 1); }
+        }
+        if (r == -1) {
             fprintf(stderr, "aet: missing dependency '%s' (not installed, not in repo)\n", d);
             *failed = 1;
             return;
         }
-        printf("aet: resolving dependency %s ...\n", d);
-        if (install_file(fpath, depth + 1) != 0) { *failed = 1; return; }
+        if (r != 0) { *failed = 1; return; }
     }
 }
 
@@ -623,15 +772,19 @@ static int cmd_run(int argc, char **argv) {
 }
 
 static int cmd_search(const char *kw) {
-    static char lines[256][512];
+    static char lines[256][768];
     int n = repo_index_lines(lines, 256);
+    if (n == 0 && !remotes_have_cache()) {
+        cmd_update();
+        n = repo_index_lines(lines, 256);
+    }
     int found = 0;
     for (int i = 0; i < n; i++) {
         if (kw && *kw && !strstr(lines[i], kw)) continue;
-        char cp[512];
+        char cp[768];
         snprintf(cp, sizeof(cp), "%s", lines[i]);
         char *save = NULL;
-        strtok_r(cp, "|", &save); /* dir */
+        strtok_r(cp, "|", &save); /* dir or URL */
         char *nm = strtok_r(NULL, "|", &save);
         char *kind = strtok_r(NULL, "|", &save);
         char *ver = strtok_r(NULL, "|", &save);
@@ -646,24 +799,34 @@ static int cmd_search(const char *kw) {
 int main(int argc, char **argv) {
     root();
     if (argc < 2) {
-        printf("aet %s — Aether Package Tool\nusage: aet <build|install|remove|list|info|search|repo|run|version> ...\n", VERSION);
+        printf("aet %s — Aether Package Tool\nusage: aet <build|install|remove|list|info|search|update|remote|repo|run|version> ...\n", VERSION);
         return 0;
     }
     const char *cmd = argv[1];
     if (strcmp(cmd, "version") == 0 || strcmp(cmd, "--version") == 0) {
-        printf("aet %s (Aether Linux 0.1.0 Aurora)\n", VERSION);
+        printf("aet %s (Aether Linux 0.2.0 Aurora)\n", VERSION);
         return 0;
     }
     if (strcmp(cmd, "build") == 0) return cmd_build(argc, argv);
     if (strcmp(cmd, "install") == 0 || strcmp(cmd, "add") == 0) {
         if (argc < 3) { fprintf(stderr, "usage: aet install <file.asp|file.axp|name>\n"); return 2; }
         const char *a = argv[2];
+        if (is_url(a)) {
+            const char *sl = strrchr(a, '/');
+            char base[200], dl[700];
+            snprintf(base, sizeof(base), "%s", sl ? sl + 1 : "package");
+            snprintf(dl, sizeof(dl), "%s/downloads/%s", rp("/var/lib/aet"), base);
+            mkdir_p(rp("/var/lib/aet/downloads"));
+            printf("aet: downloading %s\n", a);
+            if (http_get(a, dl) != 0) { fprintf(stderr, "aet: download failed\n"); return 1; }
+            return install_file(dl, 0);
+        }
         if (strchr(a, '/') || (access(a, R_OK) == 0 && (strstr(a, ".asp") || strstr(a, ".axp"))))
             return install_file(a, 0);
-        char fpath[1200];
-        if (find_in_repo(a, fpath, sizeof(fpath))) return install_file(fpath, 0);
-        fprintf(stderr, "aet: package '%s' not found (not a file, not in repo)\n", a);
-        return 1;
+        int r = install_named(a, 0);
+        if (r == -1 && !remotes_have_cache()) { cmd_update(); r = install_named(a, 0); }
+        if (r == -1) { fprintf(stderr, "aet: package '%s' not found (not a file, not in repo)\n", a); return 1; }
+        return r;
     }
     if (strcmp(cmd, "remove") == 0 || strcmp(cmd, "del") == 0) {
         if (argc < 3) { fprintf(stderr, "usage: aet remove <name>\n"); return 2; }
@@ -694,6 +857,14 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (strcmp(cmd, "search") == 0) return cmd_search(argc >= 3 ? argv[2] : "");
+    if (strcmp(cmd, "update") == 0) return cmd_update();
+    if (strcmp(cmd, "remote") == 0) {
+        char urls[16][200];
+        int n = remote_urls(urls, 16);
+        for (int i = 0; i < n; i++) printf("%s\n", urls[i]);
+        if (!n) printf("no remote repositories configured\n");
+        return 0;
+    }
     if (strcmp(cmd, "repo") == 0) return cmd_search("");
     if (strcmp(cmd, "run") == 0) return cmd_run(argc, argv);
     fprintf(stderr, "aet: unknown command '%s'\n", cmd);

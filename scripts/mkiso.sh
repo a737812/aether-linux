@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${OUT:-$ROOT/out}"
 ISODIR="$OUT/iso"
-ISO="$OUT/aether-linux-0.1.0-x86_64.iso"
+ISO="$OUT/aether-linux-0.2.0-x86_64.iso"
 rm -rf "$ISODIR"; mkdir -p "$ISODIR/boot/grub"
 cp "$OUT/vmlinuz" "$ISODIR/boot/vmlinuz"
 cp "$OUT/initrd.cpio.gz" "$ISODIR/boot/initrd"

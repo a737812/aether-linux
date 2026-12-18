@@ -50,7 +50,7 @@ def main():
     if st == 200 and info.get("default_branch") != branch:
         req("PATCH", f"/repos/{repo}", token, {"default_branch": branch})
 
-    skip_dirs = {".git", "work", "out", "node_modules", "__pycache__", ".cache"}
+    skip_dirs = {".git", "work", "node_modules", "__pycache__", ".cache", ".tools", ".build"}
     files = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)

@@ -18,7 +18,7 @@ int main(void) {
     ui_fill(&ui, 60, 60, 30, 70, 0x0b1026);
     ui_text(&ui, 70, 92, UI_CYAN, "AE");
     ui_text(&ui, 160, 62, UI_CYAN, "AETHER LINUX");
-    ui_text(&ui, 160, 84, UI_TEXT, "Version 0.1.0 \"Aurora\"");
+    ui_text(&ui, 160, 84, UI_TEXT, "Version 0.2.0 \"Aurora\"");
     ui_text(&ui, 160, 104, UI_MUTED, "The independent Linux distribution:");
     ui_text(&ui, 160, 120, UI_MUTED, "own init, package manager, runtime & desktop");
     ui_text(&ui, 24, 160, UI_TEXT, "aetherd  - PID 1 init + aetherctl control");

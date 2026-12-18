@@ -64,6 +64,21 @@ for src in /lib64/ld-linux-x86-64.so.2 /lib/x86_64-linux-gnu/ld-linux-x86-64.so.
   fi
 done
 
+# HTTPS downloader for remote repositories (wget + its shared library deps)
+if [ -x /usr/bin/wget ]; then
+  install -m 0755 /usr/bin/wget "$ROOTFS/usr/bin/wget"
+  ldd /usr/bin/wget 2>/dev/null | awk '/=> \//{print $3} /^\t\//{print $1}' | while read -r lib; do
+    [ -e "$lib" ] || continue
+    dest="$ROOTFS$lib"
+    if [ ! -e "$dest" ]; then
+      mkdir -p "$(dirname "$dest")"
+      cp -L "$lib" "$dest"
+    fi
+  done
+  echo "[rootfs] wget installed with $(ldd /usr/bin/wget 2>/dev/null | wc -l) lib deps"
+fi
+chmod 0755 "$ROOTFS/etc/aether/net-start.sh" "$ROOTFS/etc/aether/udhcpc.script" 2>/dev/null || true
+
 # preinstall example packages (triggers install-time AOT for bytecode apps)
 export AET_ROOT="$ROOTFS" AET_REPO="$ROOTFS/usr/share/aether/repo"
 "$OUT/bin/aet" install hello

@@ -1,10 +1,11 @@
 
-  AETHER LINUX 0.1.0 "Aurora"
+  AETHER LINUX 0.2.0 "Aurora"
   ----------------------------
   Desktop is running (Aurora Desktop).
   aetherctl status      init control
   aet list              installed packages
   aet search            offline repository
   abcc / avm / aot      AetherRT bytecode toolchain
+  aet update / aet search / aet install <name>   remote sources
   To use a root shell, reboot and pick the "(shell)" GRUB entry.
 

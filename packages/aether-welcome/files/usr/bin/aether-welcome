@@ -1,6 +1,6 @@
 #!/bin/sh
 # aether-welcome — Aether Linux welcome tool (.asp software package example)
-echo "  AETHER LINUX 0.1.0 'Aurora'"
+echo "  AETHER LINUX 0.2.0 'Aurora'"
 echo "  ----------------------------"
 cat /etc/aether/version 2>/dev/null
 grep -E '^(PRETTY_NAME|HOME_URL)=' /etc/os-release 2>/dev/null

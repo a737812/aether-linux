@@ -1,0 +1,21 @@
+#!/bin/sh
+# udhcpc event script for Aether Linux (busybox udhcpc)
+case "$1" in
+  deconfig)
+    ifconfig "$interface" 0.0.0.0 2>/dev/null
+    ip link set dev "$interface" up 2>/dev/null
+    ;;
+  bound|renew)
+    ifconfig "$interface" "$ip" netmask "${subnet:-255.255.255.0}" up
+    if [ -n "$router" ]; then
+      route del default gw "$router" 2>/dev/null
+      route add default gw "$router" 2>/dev/null
+    fi
+    if [ -n "$dns" ]; then
+      : > /etc/resolv.conf
+      for d in $dns; do echo "nameserver $d" >> /etc/resolv.conf; done
+    fi
+    echo "net: $interface ip=$ip mask=${subnet:-?} gw=${router:-none} dns=${dns:-none}" > /dev/console
+    ;;
+esac
+exit 0

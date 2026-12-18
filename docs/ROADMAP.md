@@ -11,9 +11,16 @@
 - [x] 示例包：hello/fib/calculator(bytecode) + 命令行工具(software)
 - [x] GitHub Actions 全量构建 + QEMU 冒烟测试 + 截图 + Release
 
-## 0.2 "Boreal"
+## 0.2.0 "Aurora"（当前）
 
-- [ ] 持久化：ext4 根盘 + overlay（首次启动自动创建 `/data`）
+- [x] 持久化：挂载的 virtio/sata 盘首次自动 mkfs.ext2 并绑定 `/etc/aether /var/lib/aet /var/cache/aet /home`（无盘则 live）
+- [x] 网络：virtio-net/e1000 驱动 + udhcpc DHCP 自动配置
+- [x] 远程软件源：`aet update/remote/search/install <name|url>`，多源回退 + index sha256 校验
+- [x] 官方源 `aether-linux-repo` + 极客仓库 `aether-linux-community`（PR + Actions 审核构建，Gitee 镜像）
+
+## 0.2 后续（Boreal）
+
+- [ ] 根盘 + overlay 全盘持久化（当前为关键目录绑定）
 - [ ] `aurora-login` 登录管理器与多用户切换
 - [ ] 中文字体（子集化点阵/矢量）与中文界面
 - [ ] 包签名 ed25519 + 仓库签名校验

@@ -101,7 +101,7 @@ int main(void) {
         fprintf(stderr, "aurora-term: cannot connect to Aurora desktop\n");
         return 1;
     }
-    add_line("Aether Linux 0.1.0 'Aurora' - Aurora Terminal");
+    add_line("Aether Linux 0.2.0 'Aurora' - Aurora Terminal");
     add_line("Type 'help' for built-in commands.");
     render();
     for (;;) {

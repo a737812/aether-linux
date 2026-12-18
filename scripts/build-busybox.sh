@@ -45,6 +45,14 @@ sed -i 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' .config
 grep -q '^CONFIG_STATIC=y' .config || echo 'CONFIG_STATIC=y' >> .config
 # newer kernel headers dropped CBQ constants; disable the tc applet
 sed -i 's/^CONFIG_TC=y/# CONFIG_TC is not set/' .config
+enable_cfg() {
+  if grep -q "^# CONFIG_$1 is not set" .config; then sed -i "s/^# CONFIG_$1 is not set/CONFIG_$1=y/" .config
+  elif grep -q "^CONFIG_$1=" .config; then sed -i "s/^CONFIG_$1=.*/CONFIG_$1=y/" .config
+  else echo "CONFIG_$1=y" >> .config; fi
+}
+for sym in UDHCPC IP IFCONFIG ROUTE MKFS_EXT2 PING NSLOOKUP; do
+  enable_cfg "$sym"
+done
 make oldconfig </dev/null >/dev/null 2>&1 || true
 make -j"$(nproc)" >/dev/null || { echo "[busybox] build failed; falling back to system busybox-static"; if [ -x /bin/busybox ]; then cp -f /bin/busybox "$OUT/busybox"; chmod 0755 "$OUT/busybox"; exit 0; fi; exit 1; }
 cp -f busybox "$OUT/busybox"

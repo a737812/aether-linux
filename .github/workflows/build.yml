@@ -23,7 +23,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential bison flex bc libssl-dev libelf-dev libncurses-dev \
             cpio gzip xz-utils bzip2 xorriso mtools grub-pc-bin grub-efi-amd64-bin \
-            grub-common qemu-system-x86 zlib1g-dev ca-certificates curl \
+            grub-common qemu-system-x86 zlib1g-dev ca-certificates curl wget \
             busybox-static tcc
 
       - name: Cache source tarballs
@@ -63,17 +63,18 @@ jobs:
         run: bash scripts/mkiso.sh
 
       - name: QEMU smoke test (boot to Aurora Desktop)
-        run: bash scripts/smoke-test.sh out/aether-linux-0.1.0-x86_64.iso
+        run: bash scripts/smoke-test.sh out/aether-linux-0.2.0-x86_64.iso
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: aether-linux-0.1.0-x86_64
+          name: aether-linux-0.2.0-x86_64
           path: |
-            out/aether-linux-0.1.0-x86_64.iso
+            out/aether-linux-0.2.0-x86_64.iso
             out/initrd.cpio.gz
             out/screens/desktop.png
             out/serial.log
+            out/serial-boot2.log
             out/repo/*.asp
             out/repo/*.axp
           if-no-files-found: error
@@ -84,9 +85,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "${GITHUB_REF_NAME}" \
-            out/aether-linux-0.1.0-x86_64.iso \
+            out/aether-linux-0.2.0-x86_64.iso \
             out/screens/desktop.png \
             out/serial.log \
+            out/serial-boot2.log \
             out/repo/hello.axp out/repo/fib.axp out/repo/native-hello.axp out/repo/aether-welcome.asp \
             --title "Aether Linux ${GITHUB_REF_NAME}" \
-            --notes "Aether Linux 0.1.0 \"Aurora\" — own init (aetherd), package manager (aet) with .asp/.axp, ART-like runtime (AetherRT .abc/.oat), Aurora Desktop. Bootable x86_64 ISO, built by GitHub Actions."
+            --notes "Aether Linux 0.2.0 \"Aurora\" — own init (aetherd), package manager (aet) with .asp/.axp + remote sources, ART-like runtime (AetherRT .abc/.oat), Aurora Desktop. New in 0.2.0: persistent storage on attached virtio/sata disk, DHCP networking, remote package repository (GitHub + Gitee mirrors), official & community repositories. Bootable x86_64 ISO, built by GitHub Actions."

@@ -85,6 +85,92 @@ static void do_mount(const char *src, const char *tgt, const char *fstype, unsig
     }
 }
 
+static int path_exists(const char *p) { struct stat st; return stat(p, &st) == 0; }
+
+/* Persistent storage: if a block disk (/dev/vda, /dev/sda, ...) is attached, format it
+ * on first use (ext2 via busybox mkfs.ext2) and bind-mount stateful directories onto it. */
+static void bind_persist(const char *target) {
+    char src[256];
+    snprintf(src, sizeof(src), "/data%s", target);
+    mkdir_p(src, 0755);
+    mkdir_p(target, 0755);
+    if (mount(src, target, NULL, MS_BIND, NULL) < 0)
+        logmsg("aetherd: bind %s -> %s failed: %s", src, target, strerror(errno));
+    else
+        logmsg("aetherd: persist bind %s", target);
+}
+
+static void setup_persist(void) {
+    static const char *cands[] = { "/dev/vda", "/dev/sda", "/dev/vdb", "/dev/sdb", "/dev/nvme0n1", NULL };
+    const char *dev = NULL;
+    for (int i = 0; cands[i]; i++) if (path_exists(cands[i])) { dev = cands[i]; break; }
+    if (!dev) {
+        logmsg("aetherd: no persistent disk found, running live (changes are lost on reboot)");
+        return;
+    }
+    mkdir_p("/data", 0755);
+    int fresh = 0;
+    if (mount(dev, "/data", "ext4", 0, NULL) != 0) {
+        /* format as ext2 (mountable by ext4 driver) on first use */
+        pid_t pid = fork();
+        if (pid == 0) {
+            int dn = open("/dev/null", O_WRONLY);
+            if (dn >= 0) { dup2(dn, 1); dup2(dn, 2); }
+            execl("/sbin/mkfs.ext2", "mkfs.ext2", "-F", dev, (char *)NULL);
+            execl("/bin/mkfs.ext2", "mkfs.ext2", "-F", dev, (char *)NULL);
+            _exit(127);
+        }
+        int st = 0;
+        waitpid(pid, &st, 0);
+        fresh = 1;
+        if (mount(dev, "/data", "ext4", 0, NULL) != 0) {
+            logmsg("aetherd: WARNING: cannot mount persistent disk %s: %s (running live)", dev, strerror(errno));
+            return;
+        }
+    } else {
+        fresh = !path_exists("/data/.aether_persist");
+    }
+    mkdir_p("/data/var/lib/aet", 0755);
+    mkdir_p("/data/var/cache/aet", 0755);
+    mkdir_p("/data/home/aether", 0755);
+    mkdir_p("/data/etc/aether", 0755);
+    if (fresh) {
+        pid_t pid = fork();
+        if (pid == 0) {
+            int dn = open("/dev/null", O_WRONLY);
+            if (dn >= 0) { dup2(dn, 1); dup2(dn, 2); }
+            execl("/bin/sh", "sh", "-c", "cp -a /etc/aether/. /data/etc/aether/ 2>/dev/null", (char *)NULL);
+            _exit(0);
+        }
+        int st = 0;
+        waitpid(pid, &st, 0);
+        int f = open("/data/.aether_persist", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (f >= 0) { ssize_t r = write(f, "aether-persist-v1\n", 18); (void)r; close(f); }
+    }
+    bind_persist("/etc/aether");
+    bind_persist("/var/lib/aet");
+    bind_persist("/var/cache/aet");
+    bind_persist("/home");
+    logmsg("aetherd: persistent storage on %s mounted at /data (%s)", dev, fresh ? "fresh" : "existing");
+}
+
+static void start_network(void) {
+    if (access("/etc/aether/net-start.sh", X_OK) != 0) {
+        logmsg("aetherd: no network script");
+        return;
+    }
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        int dn = open("/dev/null", O_RDONLY);
+        if (dn >= 0) { dup2(dn, 0); if (dn > 2) close(dn); }
+        int lg = open("/var/log/net.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (lg >= 0) { dup2(lg, 1); dup2(lg, 2); if (lg > 2) close(lg); }
+        execl("/bin/sh", "sh", "/etc/aether/net-start.sh", (char *)NULL);
+        _exit(127);
+    }
+}
+
 static void setup_mounts(void) {
     do_mount("proc", "/proc", "proc", 0);
     do_mount("sysfs", "/sys", "sysfs", 0);
@@ -354,7 +440,7 @@ static void reap_children(void) {
 
 int main(int argc, char **argv) {
     if (argc > 1 && (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0)) {
-        printf("aetherd 0.1.0 (Aether Linux init)\n");
+        printf("aetherd 0.2.0 (Aether Linux init)\n");
         return 0;
     }
     int is_pid1 = (getpid() == 1);
@@ -376,8 +462,9 @@ int main(int argc, char **argv) {
             _exit(0);
         }
         waitpid(-1, NULL, 0);
-        logmsg("aetherd: Aether Linux 0.1.0 'Aurora' booting (kernel init)");
+        logmsg("aetherd: Aether Linux 0.2.0 'Aurora' booting (kernel init)");
     }
+    if (is_pid1) { setup_persist(); start_network(); }
 
     detect_runlevel();
     logmsg("aetherd: runlevel=%s", g_runlevel);

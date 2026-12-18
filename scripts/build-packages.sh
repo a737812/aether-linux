@@ -33,12 +33,17 @@ gcc -O2 -Wall -o "$TMP/nativehello/code/app" \
 "$BIN/aet" build "$ROOT/packages/aether-welcome" -o "$REPO/aether-welcome.asp"
 
 # ---- offline repository index ----
-cat > "$REPO/index.txt" <<'EOF'
-hello|application|1.0.0|Hello from Aether bytecode (bytecode app)|hello.axp
-fib|application|1.0.0|Fibonacci numbers via AetherRT bytecode|fib.axp
-native-hello|application|1.0.0|Native ELF application with AGP window|native-hello.axp
-aether-welcome|software|1.0.0|Aether Linux welcome command-line tool|aether-welcome.asp
-EOF
+idx_line() { # name kind version desc file
+  local sum
+  sum=$(sha256sum "$REPO/$5" | awk '{print $1}')
+  echo "$1|$2|$3|$4|$5|$sum"
+}
+{
+  idx_line hello application 1.0.0 "Hello from Aether bytecode (bytecode app)" hello.axp
+  idx_line fib application 1.0.0 "Fibonacci numbers via AetherRT bytecode" fib.axp
+  idx_line native-hello application 1.0.0 "Native ELF application with AGP window" native-hello.axp
+  idx_line aether-welcome software 1.0.0 "Aether Linux welcome command-line tool" aether-welcome.asp
+} > "$REPO/index.txt"
 
 # quick host-side verification: bytecode app runs under avm (no GUI -> graceful message)
 "$BIN/avm" run "$TMP/hello/code/app.abc" >/dev/null 2>&1 || true
