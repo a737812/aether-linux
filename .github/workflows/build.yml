@@ -23,13 +23,20 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential bison flex bc libssl-dev libelf-dev libncurses-dev \
             cpio gzip xz-utils bzip2 xorriso mtools grub-pc-bin grub-efi-amd64-bin \
-            grub-common qemu-system-x86 zlib1g-dev ca-certificates curl
+            grub-common qemu-system-x86 zlib1g-dev ca-certificates curl \
+            busybox-static tcc
 
       - name: Cache source tarballs
         uses: actions/cache@v4
         with:
           path: work/dl
-          key: aether-dl-v1
+          key: aether-dl-v2
+
+      - name: Cache kernel build tree
+        uses: actions/cache@v4
+        with:
+          path: work/linux-6.6.63
+          key: aether-kernel-6.6.63-${{ hashFiles('scripts/aether.config', 'scripts/build-kernel.sh') }}
 
       - name: Build Linux kernel (6.6 LTS)
         run: bash scripts/build-kernel.sh

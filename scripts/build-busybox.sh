@@ -13,20 +13,31 @@ if [ -f "$OUT/busybox" ] && [ "${FORCE:-0}" != "1" ]; then
 fi
 
 TARBALL="$WORK/dl/busybox-$BBVER.tar.bz2"
-if [ ! -f "$TARBALL" ]; then
+BDIR="$WORK/busybox-$BBVER"
+ALT="$WORK/busybox-alt"
+if [ ! -d "$BDIR" ] && [ ! -d "$ALT" ]; then
   echo "[busybox] downloading busybox-$BBVER..."
   ok=0
   for url in \
-    "https://mirrors.edge.kernel.org/busybox.net/busybox-$BBVER.tar.bz2" \
+    "https://github.com/mirror/busybox/archive/refs/tags/1_36_1.tar.gz" \
     "https://busybox.net/downloads/busybox-$BBVER.tar.bz2"; do
-    if curl -fL --connect-timeout 15 --max-time 240 --retry 2 --retry-delay 2 -o "$TARBALL" "$url"; then ok=1; break; fi
-    rm -f "$TARBALL"
+    if curl -fL --connect-timeout 15 --max-time 180 --retry 1 --retry-delay 2 -o "$TARBALL.tmp" "$url"; then
+      rm -rf "$ALT"; mkdir -p "$ALT"
+      if tar -C "$ALT" -xf "$TARBALL.tmp" 2>/dev/null; then mv "$TARBALL.tmp" "$TARBALL"; ok=1; break; fi
+    fi
+    rm -f "$TARBALL.tmp"
   done
-  [ "$ok" = "1" ] || { echo "[busybox] download failed"; exit 1; }
+  if [ "$ok" != "1" ]; then
+    if [ -x /bin/busybox ]; then
+      echo "[busybox] download failed; falling back to system busybox-static"
+      cp -f /bin/busybox "$OUT/busybox"; chmod 0755 "$OUT/busybox"; ls -la "$OUT/busybox"; exit 0
+    fi
+    echo "[busybox] download failed and no system busybox-static available"; exit 1
+  fi
 fi
-BDIR="$WORK/busybox-$BBVER"
-if [ ! -d "$BDIR" ]; then
-  tar -C "$WORK" -xf "$TARBALL"
+if [ -d "$ALT" ]; then
+  SUB="$(ls -d "$ALT"/*/ | head -n1)"
+  mv "$SUB" "$BDIR"; rm -rf "$ALT"
 fi
 cd "$BDIR"
 make defconfig >/dev/null
@@ -35,7 +46,7 @@ grep -q '^CONFIG_STATIC=y' .config || echo 'CONFIG_STATIC=y' >> .config
 # newer kernel headers dropped CBQ constants; disable the tc applet
 sed -i 's/^CONFIG_TC=y/# CONFIG_TC is not set/' .config
 make oldconfig </dev/null >/dev/null 2>&1 || true
-make -j"$(nproc)" >/dev/null
+make -j"$(nproc)" >/dev/null || { echo "[busybox] build failed; falling back to system busybox-static"; if [ -x /bin/busybox ]; then cp -f /bin/busybox "$OUT/busybox"; chmod 0755 "$OUT/busybox"; exit 0; fi; exit 1; }
 cp -f busybox "$OUT/busybox"
 ls -la "$OUT/busybox"
 echo "[busybox] done: $OUT/busybox"

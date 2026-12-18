@@ -19,9 +19,8 @@ if [ ! -d "$TDIR" ]; then
     echo "[tcc] downloading tcc-$TCCVER..."
     ok=0
     for url in \
-      "https://download.savannah.gnu.org/releases/tinycc/tcc-$TCCVER.tar.bz2" \
-      "https://ftp.fau.de/savannah/tinycc/tcc-$TCCVER.tar.bz2" \
-      "https://github.com/TinyCC/tinycc/archive/refs/tags/mob-$TCCVER.tar.gz"; do
+      "https://github.com/TinyCC/tinycc/archive/refs/tags/mob-$TCCVER.tar.gz" \
+      "https://download.savannah.gnu.org/releases/tinycc/tcc-$TCCVER.tar.bz2"; do
       if curl -fL --connect-timeout 15 --max-time 240 --retry 2 --retry-delay 2 -o "$TARBALL.tmp" "$url"; then
         mv "$TARBALL.tmp" "$TARBALL"; ok=1; break
       fi
@@ -35,10 +34,18 @@ if [ ! -d "$TDIR" ]; then
   fi
 fi
 cd "$TDIR"
-./configure --prefix=/usr >/dev/null
-make -j"$(nproc)" >/dev/null
 rm -rf "$WORK/tcc-root"
-make install DESTDIR="$WORK/tcc-root" >/dev/null
+built=0
+if ./configure --prefix=/usr >/dev/null && make -j"$(nproc)" >/dev/null && make install DESTDIR="$WORK/tcc-root" >/dev/null; then
+  built=1
+fi
+if [ "$built" != "1" ] && [ -x /usr/bin/tcc ]; then
+  echo "[tcc] source build failed; falling back to system tcc package files"
+  rm -rf "$WORK/tcc-root"; mkdir -p "$WORK/tcc-root/usr/bin" "$WORK/tcc-root/usr/lib/x86_64-linux-gnu"
+  cp /usr/bin/tcc "$WORK/tcc-root/usr/bin/tcc"
+  cp -a /usr/lib/x86_64-linux-gnu/tcc "$WORK/tcc-root/usr/lib/x86_64-linux-gnu/" 2>/dev/null || true
+fi
+[ -x "$WORK/tcc-root/usr/bin/tcc" ] || { echo "[tcc] failed"; exit 1; }
 ls -la "$WORK/tcc-root/usr/bin/tcc"
 find "$WORK/tcc-root/usr/lib" -maxdepth 3 | head -20
 echo "[tcc] done: $WORK/tcc-root"
