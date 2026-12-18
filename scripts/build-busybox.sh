@@ -15,8 +15,14 @@ fi
 TARBALL="$WORK/dl/busybox-$BBVER.tar.bz2"
 if [ ! -f "$TARBALL" ]; then
   echo "[busybox] downloading busybox-$BBVER..."
-  curl -fL --retry 3 --retry-delay 2 -o "$TARBALL" \
-    "https://busybox.net/downloads/busybox-$BBVER.tar.bz2"
+  ok=0
+  for url in \
+    "https://mirrors.edge.kernel.org/busybox.net/busybox-$BBVER.tar.bz2" \
+    "https://busybox.net/downloads/busybox-$BBVER.tar.bz2"; do
+    if curl -fL --connect-timeout 15 --max-time 240 --retry 2 --retry-delay 2 -o "$TARBALL" "$url"; then ok=1; break; fi
+    rm -f "$TARBALL"
+  done
+  [ "$ok" = "1" ] || { echo "[busybox] download failed"; exit 1; }
 fi
 BDIR="$WORK/busybox-$BBVER"
 if [ ! -d "$BDIR" ]; then

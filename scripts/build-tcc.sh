@@ -13,16 +13,26 @@ if [ -f "$WORK/tcc-root/usr/bin/tcc" ] && [ "${FORCE:-0}" != "1" ]; then
 fi
 
 TARBALL="$WORK/dl/tcc-$TCCVER.tar.bz2"
-if [ ! -f "$TARBALL" ]; then
-  echo "[tcc] downloading tcc-$TCCVER..."
-  curl -fL --retry 3 --retry-delay 2 -o "$TARBALL" \
-    "https://download.savannah.gnu.org/releases/tinycc/tcc-$TCCVER.tar.bz2" || \
-  curl -fL --retry 3 --retry-delay 2 -o "$TARBALL" \
-    "https://mirror.ibcp.fr/pub/tinycc/tcc-$TCCVER.tar.bz2"
-fi
 TDIR="$WORK/tcc-$TCCVER"
 if [ ! -d "$TDIR" ]; then
+  if [ ! -f "$TARBALL" ]; then
+    echo "[tcc] downloading tcc-$TCCVER..."
+    ok=0
+    for url in \
+      "https://download.savannah.gnu.org/releases/tinycc/tcc-$TCCVER.tar.bz2" \
+      "https://ftp.fau.de/savannah/tinycc/tcc-$TCCVER.tar.bz2" \
+      "https://github.com/TinyCC/tinycc/archive/refs/tags/mob-$TCCVER.tar.gz"; do
+      if curl -fL --connect-timeout 15 --max-time 240 --retry 2 --retry-delay 2 -o "$TARBALL.tmp" "$url"; then
+        mv "$TARBALL.tmp" "$TARBALL"; ok=1; break
+      fi
+      rm -f "$TARBALL.tmp"
+    done
+    [ "$ok" = "1" ] || { echo "[tcc] download failed"; exit 1; }
+  fi
   tar -C "$WORK" -xf "$TARBALL"
+  if [ ! -d "$TDIR" ] && [ -d "$WORK/tinycc-mob-$TCCVER" ]; then
+    mv "$WORK/tinycc-mob-$TCCVER" "$TDIR"
+  fi
 fi
 cd "$TDIR"
 ./configure --prefix=/usr >/dev/null

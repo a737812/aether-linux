@@ -15,7 +15,7 @@ fi
 TARBALL="$WORK/dl/linux-$KVER.tar.xz"
 if [ ! -f "$TARBALL" ]; then
   echo "[kernel] downloading linux-$KVER..."
-  curl -fL --retry 3 --retry-delay 2 -o "$TARBALL" \
+  curl -fL --connect-timeout 15 --max-time 600 --retry 3 --retry-delay 2 -o "$TARBALL" \
     "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KVER.tar.xz"
 fi
 KDIR="$WORK/linux-$KVER"
