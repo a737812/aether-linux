@@ -152,6 +152,7 @@ static void setup_persist(void) {
     bind_persist("/var/cache/aet");
     bind_persist("/home");
     logmsg("aetherd: persistent storage on %s mounted at /data (%s)", dev, fresh ? "fresh" : "existing");
+    sync();
 }
 
 static void start_network(void) {

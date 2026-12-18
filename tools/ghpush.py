@@ -62,6 +62,16 @@ def main():
             files.append((rel, full))
     print(f"pushing {len(files)} files to {repo}@{branch} ...")
 
+    # Empty repositories cannot use the Git Data API until an initial commit exists.
+    st0, _ = req("GET", f"/repos/{repo}/git/ref/heads/{branch}", token)
+    if st0 != 200:
+        init_content = base64.b64encode(b"# initializing\n").decode()
+        st_i, res_i = req("PUT", f"/repos/{repo}/contents/README.md", token, {
+            "message": "initialize repository", "content": init_content})
+        if st_i not in (200, 201):
+            print("init commit failed", st_i, res_i); sys.exit(1)
+        print("created initial commit on", branch)
+
     tree = []
     for rel, full in files:
         data = open(full, "rb").read()
