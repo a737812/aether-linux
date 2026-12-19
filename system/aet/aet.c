@@ -19,7 +19,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 
-#define VERSION "0.2.0"
+#define VERSION "0.3.0"
 
 static const char *g_root = "";
 static char g_rootbuf[512];
@@ -355,7 +355,16 @@ static int remote_urls(char urls[][200], int max) {
             size_t l = strlen(line);
             while (l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r' || line[l - 1] == ' ')) line[--l] = 0;
             if (!l || line[0] == '#') continue;
-            if (is_url(line)) snprintf(urls[n++], 200, "%s", line);
+            char *u = line;
+            if (!is_url(u)) {
+                /* optional source tag: "official <url>" / "community <url>" */
+                char *sp = strchr(line, ' ');
+                if (!sp) continue;
+                *sp = 0;
+                u = sp + 1;
+                while (*u == ' ' || *u == '\t') u++;
+            }
+            if (is_url(u)) snprintf(urls[n++], 200, "%s", u);
         }
         fclose(f);
     }
@@ -804,7 +813,7 @@ int main(int argc, char **argv) {
     }
     const char *cmd = argv[1];
     if (strcmp(cmd, "version") == 0 || strcmp(cmd, "--version") == 0) {
-        printf("aet %s (Aether Linux 0.2.0 Aurora)\n", VERSION);
+        printf("aet %s (Aether Linux 0.3.0 Aurora)\n", VERSION);
         return 0;
     }
     if (strcmp(cmd, "build") == 0) return cmd_build(argc, argv);

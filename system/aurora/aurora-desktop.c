@@ -85,6 +85,17 @@ static int shift_state = 0;
 static volatile sig_atomic_t g_run = 1;
 static int clock_last_min = -1;
 
+/* ---- phone (mobile) mode: status bar + 3-button nav + edge/gesture navigation ---- */
+#define STATUS_H 26
+#define NAV_H 48
+static int mobile = 0;
+static int nav_buttons = 1, nav_gesture = 1;
+static int recents_open = 0;
+static int gdown = 0, gx0 = 0, gy0 = 0, gedge = 0, gbottom = 0;
+static long long gt0 = 0;
+static int gesture_fired = 0;
+static long long now_ms(void);
+
 static void on_sig(int s) { (void)s; g_run = 0; }
 
 /* ---------------- drawing primitives ---------------- */
@@ -250,6 +261,18 @@ static int win_new(int fd) {
     return nwin++;
 }
 static void win_geometry(Win *t, int w, int h) {
+    free(t->surf);
+    t->surf = NULL;
+    if (mobile) {
+        /* phone: each app gets the full screen between the status bar and the nav bar */
+        t->x = 0; t->y = STATUS_H;
+        t->w = SW; t->h = SH - STATUS_H - NAV_H;
+        t->cw = SW; t->ch = t->h - TITLE_H;
+        if (t->ch < 80) t->ch = 80;
+        t->surf = (unsigned int *)malloc((size_t)t->cw * t->ch * 4);
+        if (t->surf) fill_rect(t->surf, t->cw, t->ch, 0, 0, t->cw, t->ch, C_WINBG);
+        return;
+    }
     if (w < 220) w = 220;
     if (w > SW - 20) w = SW - 20;
     if (h < 120) h = 120;
@@ -260,7 +283,6 @@ static void win_geometry(Win *t, int w, int h) {
     if (t->y + t->h > SH - PANEL_H - 6) t->y = SH - PANEL_H - t->h - 6;
     if (t->x < 4) t->x = 4;
     if (t->y < 4) t->y = 4;
-    free(t->surf);
     t->surf = (unsigned int *)malloc((size_t)t->cw * t->ch * 4);
     fill_rect(t->surf, t->cw, t->ch, 0, 0, t->cw, t->ch, C_WINBG);
 }
@@ -275,7 +297,18 @@ static void process_msg(Win *t, int idx, agp_msg *m, const unsigned char *payloa
         win_geometry(t, m->v[0], m->v[1]);
         t->created = 1;
         t->dirty = 1;
+        if (mobile) {
+            /* phones show one foreground app at a time */
+            for (int k = 0; k < nwin; k++) if (k != idx) wins[k].minimized = 1;
+            launcher_open = 0;
+            recents_open = 0;
+        }
         win_focus(idx);
+        {
+            Win *f = &wins[nwin - 1];
+            int rv[6] = { f->cw, f->ch, 0, 0, 0, 0 };
+            send_msg(f->fd, AGP_EV_RESIZE, rv, NULL, 0);
+        }
         break;
     }
     case AGP_FILL:
@@ -398,7 +431,14 @@ static void launch_app(const char *exec) {
 }
 
 /* ---------------- launcher layout & hit tests ---------------- */
+static void reload_apps(void) { napps = 0; load_apps(); }
 static int launcher_cols(void) {
+    if (mobile) {
+        int cols = SW / 118;
+        if (cols < 2) cols = 2;
+        if (cols > 4) cols = 4;
+        return cols;
+    }
     int cols = (SW - 80) / 150;
     if (cols < 1) cols = 1;
     if (cols > 6) cols = 6;
@@ -406,13 +446,50 @@ static int launcher_cols(void) {
 }
 static void launcher_tile_rect(int i, int *x, int *y, int *w, int *h) {
     int cols = launcher_cols();
-    int tw = 140, th = 108, gap = 10;
+    int gap = 10, tw, th, y0;
+    if (mobile) {
+        int margin = 16;
+        tw = (SW - margin * 2 - gap * (cols - 1)) / cols;
+        if (tw < 72) tw = 72;
+        th = tw + 20;
+        y0 = STATUS_H + 44;
+    } else {
+        tw = 140; th = 108; y0 = 80;
+    }
     int gridw = cols * tw + (cols - 1) * gap;
     int x0 = (SW - gridw) / 2;
-    int y0 = 80;
     *x = x0 + (i % cols) * (tw + gap);
     *y = y0 + (i / cols) * (th + gap);
     *w = tw; *h = th;
+}
+
+/* phone navigation actions */
+static void nav_back(void) {
+    if (recents_open) { recents_open = 0; return; }
+    if (launcher_open) { launcher_open = 0; return; }
+    for (int i = nwin - 1; i >= 0; i--) {
+        if (wins[i].minimized) continue;
+        int v[6] = { AGP_KEY_ESC, 0, 0, 0, 0, 0 };
+        send_msg(wins[i].fd, AGP_EV_KEY, v, NULL, 0);
+        return;
+    }
+}
+static void nav_home(void) {
+    recents_open = 0;
+    for (int i = 0; i < nwin; i++) wins[i].minimized = 1;
+    reload_apps();
+    launcher_open = 1;
+}
+static void nav_recents(void) {
+    launcher_open = 0;
+    recents_open = !recents_open;
+}
+static int recents_card_rect(int i, int *x, int *y, int *w, int *h) {
+    int cx = 12, cw = SW - 24, ch = 64, gap = 8;
+    int y0 = STATUS_H + 40;
+    *x = cx; *y = y0 + i * (ch + gap); *w = cw; *h = ch;
+    if (*y + ch > SH - NAV_H - 8) return 0;
+    return 1;
 }
 
 /* ---------------- input ---------------- */
@@ -486,6 +563,22 @@ static void key_press(int ch) {
 static void mouse_event(int type, int button) {
     /* type: 0 move, 1 down, 2 up */
     if (type == 0) {
+        if (mobile && gdown) {
+            if (nav_gesture && !gesture_fired) {
+                long long dt = now_ms() - gt0;
+                if (gedge == 1 && mx - gx0 > 48) { gesture_fired = 1; nav_back(); return; }
+                if (gedge == 2 && gx0 - mx > 48) { gesture_fired = 1; nav_back(); return; }
+                /* hold after a bottom swipe-up = Recents; a quick swipe-up (on release) = Home */
+                if (gbottom && gy0 - my > 60 && dt >= 420) { gesture_fired = 1; nav_recents(); return; }
+            }
+            if (!gesture_fired && mouse_win >= 0 && mouse_win < nwin) {
+                Win *t = &wins[mouse_win];
+                int rv[6] = { mx - t->x, my - (t->y + TITLE_H), 0, 0, 0, 0 };
+                if (rv[0] >= 0 && rv[0] < t->cw && rv[1] >= 0 && rv[1] < t->ch)
+                    send_msg(t->fd, AGP_EV_MOUSE_MOVE, rv, NULL, 0);
+            }
+            return;
+        }
         if (drag_win >= 0 && drag_win < nwin) {
             wins[drag_win].x = mx - drag_dx;
             wins[drag_win].y = my - drag_dy;
@@ -502,6 +595,32 @@ static void mouse_event(int type, int button) {
         return;
     }
     if (type == 1) { /* down */
+        if (mobile) {
+            /* start tracking a possible navigation gesture */
+            gdown = 1; gx0 = mx; gy0 = my; gt0 = now_ms(); gesture_fired = 0;
+            gedge = (mx < 24) ? 1 : ((mx > SW - 24) ? 2 : 0);
+            gbottom = (my >= SH - 24) ? 1 : 0;
+            if (nav_buttons && my >= SH - NAV_H) {
+                int b = mx * 3 / SW;
+                gdown = 0;
+                if (b == 0) nav_back(); else if (b == 1) nav_home(); else nav_recents();
+                return;
+            }
+            if (recents_open) {
+                for (int i = 0; i < nwin; i++) {
+                    int rx_, ry_, rw_, rh_;
+                    if (!recents_card_rect(i, &rx_, &ry_, &rw_, &rh_)) break;
+                    if (mx >= rx_ && mx < rx_ + rw_ && my >= ry_ && my < ry_ + rh_) {
+                        for (int k = 0; k < nwin; k++) wins[k].minimized = (k != i);
+                        win_focus(i);
+                        recents_open = 0;
+                        break;
+                    }
+                }
+                return;
+            }
+            if (my < STATUS_H) { gdown = 0; nav_home(); return; }
+        }
         if (launcher_open) {
             for (int i = 0; i < napps; i++) {
                 int tx, ty, tw, th;
@@ -516,9 +635,10 @@ static void mouse_event(int type, int button) {
             return;
         }
         /* panel */
-        if (my >= SH - PANEL_H) {
+        if (!mobile && my >= SH - PANEL_H) {
             if (mx >= 8 && mx < 92 && my >= SH - PANEL_H + 6 && my < SH - 6) {
                 launcher_open = !launcher_open;
+                if (launcher_open) reload_apps();
                 return;
             }
             for (int i = 0; i < nwin; i++) {
@@ -561,6 +681,15 @@ static void mouse_event(int type, int button) {
             }
         }
     } else if (type == 2) { /* up */
+        if (mobile && gdown) {
+            int fired = gesture_fired;
+            gdown = 0;
+            if (!fired && nav_gesture && gbottom && (gy0 - my) > 60) {
+                /* quick swipe up from the bottom edge = Home */
+                nav_home();
+                return;
+            }
+        }
         drag_win = -1;
         if (mouse_down_win >= 0 && mouse_down_win < nwin) {
             Win *t = &wins[mouse_down_win];
@@ -600,6 +729,68 @@ static void handle_evdev(int idx) {
 
 /* ---------------- render ---------------- */
 static const unsigned int tile_palette[] = { 0x2f6bff, 0x7d4dff, 0x00a3c4, 0x2fa36b, 0xc45a9c, 0xc47a2f, 0x3b58c9 };
+static void draw_mobile_chrome(unsigned int *s) {
+    /* top status bar */
+    fill_rect(s, SW, SH, 0, 0, SW, STATUS_H, 0x0a1024);
+    fill_rect(s, SW, SH, 0, STATUS_H - 1, SW, 1, 0x24346e);
+    text_draw(s, SW, SH, 10, 5, C_CYAN, "Aether");
+    time_t now = time(NULL);
+    struct tm *tm = localtime(&now);
+    char ck[16];
+    snprintf(ck, sizeof(ck), "%02d:%02d", tm->tm_hour, tm->tm_min);
+    text_draw(s, SW, SH, SW - 52, 5, C_TEXT, ck);
+    int act = -1;
+    for (int i = nwin - 1; i >= 0; i--) if (!wins[i].minimized && wins[i].created) { act = i; break; }
+    const char *ttl = (act >= 0 && wins[act].title[0]) ? wins[act].title : "Aurora Phone";
+    if (SW > 200) text_draw_clip(s, SW, SH, 66, 5, C_MUTED, ttl, SW - 66 - 58);
+    /* bottom 3-button navigation bar */
+    if (nav_buttons) {
+        int ny = SH - NAV_H, third = SW / 3;
+        fill_rect(s, SW, SH, 0, ny, SW, NAV_H, 0x0e1533);
+        fill_rect(s, SW, SH, 0, ny, SW, 1, 0x24346e);
+        for (int b = 0; b < 3; b++) {
+            int cx = b * third + third / 2, cy = ny + NAV_H / 2;
+            if (b == 0) { /* back: chevron */
+                for (int k = 0; k < 8; k++) {
+                    fill_rect(s, SW, SH, cx + 3 - k, cy - 8 + k, 2, 2, C_TEXT);
+                    fill_rect(s, SW, SH, cx + 3 - k, cy + 7 - k, 2, 2, C_TEXT);
+                }
+            } else if (b == 1) { /* home: circle-ish ring */
+                static const int dx[12] = { 0, 5, 8, 9, 9, 9, 8, 5, 0, -5, -8, -9 };
+                static const int dy[12] = { -8, -8, -5, -2, 2, 6, 8, 9, 9, 9, 8, 5 };
+                for (int k = 0; k < 12; k++) fill_rect(s, SW, SH, cx + dx[k] - 1, cy + dy[k] - 1, 3, 3, C_TEXT);
+                fill_rect(s, SW, SH, cx - 8, cy - 1, 17, 2, C_TEXT);
+                fill_rect(s, SW, SH, cx - 1, cy - 8, 2, 17, C_TEXT);
+                fill_rect(s, SW, SH, cx - 5, cy - 5, 9, 9, 0x0e1533);
+            } else { /* recents: two overlapping windows */
+                fill_rect(s, SW, SH, cx - 9, cy - 9, 13, 13, 0x8b96c8);
+                fill_rect(s, SW, SH, cx - 6, cy - 6, 8, 8, 0x0e1533);
+                fill_rect(s, SW, SH, cx - 4, cy - 3, 13, 13, C_CYAN);
+                fill_rect(s, SW, SH, cx - 1, cy, 7, 7, 0x0e1533);
+            }
+        }
+    }
+    /* thin gesture hint zone at the bottom when buttons are hidden */
+    if (!nav_buttons && nav_gesture) {
+        fill_rect(s, SW, SH, SW / 2 - 24, SH - 6, 48, 3, 0x2c3f86);
+    }
+}
+
+static void draw_recents(unsigned int *s) {
+    fill_rect(s, SW, SH, 0, STATUS_H, SW, SH - STATUS_H, 0x05081a);
+    text_draw(s, SW, SH, 12, STATUS_H + 10, C_CYAN, "Recent apps");
+    if (nwin == 0) text_draw(s, SW, SH, 12, STATUS_H + 56, C_MUTED, "No recent apps");
+    for (int i = 0; i < nwin; i++) {
+        int x, y, w, h;
+        if (!recents_card_rect(i, &x, &y, &w, &h)) break;
+        fill_rect(s, SW, SH, x, y, w, h, 0x16214a);
+        fill_rect(s, SW, SH, x, y, 4, h, C_BLUE);
+        fill_rect(s, SW, SH, x, y, w, 1, 0x2c3f86);
+        text_draw_clip(s, SW, SH, x + 14, y + 12, C_TEXT, wins[i].title[0] ? wins[i].title : "Window", w - 24);
+        text_draw(s, SW, SH, x + 14, y + 34, C_MUTED, wins[i].minimized ? "background - tap to switch" : "active - tap to switch");
+    }
+}
+
 static void render(void) {
     memcpy(screen, bg, (size_t)SW * SH * 4);
     if (launcher_open) {
@@ -630,8 +821,11 @@ static void render(void) {
         fill_rect(screen, SW, SH, t->x + t->w - 22, t->y + 4, 18, 16, active ? 0x8c2f4a : 0x3a2a44);
         text_draw(screen, SW, SH, t->x + t->w - 18, t->y + 4, C_TEXT, "x");
     }
-    /* panel */
+    /* panel (desktop) or phone chrome (status bar + navigation bar) */
     int py = SH - PANEL_H;
+    if (mobile) {
+        draw_mobile_chrome(screen);
+    } else {
     fill_rect(screen, SW, SH, 0, py, SW, PANEL_H, C_PANEL);
     fill_rect(screen, SW, SH, 0, py, SW, 1, C_BLUE);
     /* start button */
@@ -654,6 +848,8 @@ static void render(void) {
     char ck[16];
     snprintf(ck, sizeof(ck), "%02d:%02d", tm->tm_hour, tm->tm_min);
     text_draw(screen, SW, SH, SW - 60, py + 12, C_TEXT, ck);
+    }
+    if (recents_open) draw_recents(screen);
 
     if (launcher_open) {
         text_draw(screen, SW, SH, 40, 30, C_CYAN, "Aether");
@@ -665,11 +861,14 @@ static void render(void) {
             fill_rect(screen, SW, SH, tx, ty, tw, 1, 0x2c3f86);
             fill_rect(screen, SW, SH, tx, ty + th - 1, tw, 1, 0x2c3f86);
             unsigned int ic = tile_palette[i % (int)(sizeof(tile_palette) / sizeof(tile_palette[0]))];
-            fill_rect(screen, SW, SH, tx + (tw - 52) / 2, ty + 14, 52, 52, ic);
+            int isz = (tw < 74) ? 44 : 52;
+            fill_rect(screen, SW, SH, tx + (tw - isz) / 2, ty + 14, isz, isz, ic);
             char ini[2] = { apps[i].name[0] ? apps[i].name[0] : '?', 0 };
-            text_draw(screen, SW, SH, tx + (tw - 8) / 2, ty + 30, 0xffffff, ini);
+            text_draw(screen, SW, SH, tx + (tw - 8) / 2, ty + 14 + (isz - 16) / 2, 0xffffff, ini);
             int nw_ = (int)strlen(apps[i].name) * 8;
-            text_draw_clip(screen, SW, SH, tx + (tw - nw_) / 2, ty + 76, C_TEXT, apps[i].name, tw - 10);
+            if (nw_ > tw - 8) nw_ = tw - 8;
+            if (nw_ < 0) nw_ = 0;
+            text_draw_clip(screen, SW, SH, tx + (tw - nw_) / 2, ty + 14 + isz + 6, C_TEXT, apps[i].name, tw - 8);
         }
     }
     /* pointer */
@@ -742,6 +941,32 @@ static void setup_display(void) {
     fprintf(stderr, "aurora-desktop: fbdev %dx%d %dbpp stride=%d\n", SW, SH, fb_bpp, fb_line);
 }
 
+static long long now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+static int cmdline_has(const char *key) {
+    FILE *f = fopen("/proc/cmdline", "r");
+    if (!f) return 0;
+    char buf[1024];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    buf[n] = 0;
+    fclose(f);
+    return strstr(buf, key) != NULL;
+}
+static void setup_mobile(void) {
+    const char *m = getenv("AURORA_MOBILE");
+    const char *n = getenv("AURORA_NAV");
+    if (m && *m && strcmp(m, "0") != 0) mobile = 1;
+    if (cmdline_has("aether.mobile=1")) mobile = 1;
+    if (SW < 600 && SH > SW) mobile = 1; /* portrait framebuffer => phone layout */
+    if (n && strcmp(n, "gesture") == 0) nav_buttons = 0;
+    else if (n && strcmp(n, "buttons") == 0) nav_gesture = 0;
+    fprintf(stderr, "aurora-desktop: mode=%s nav=%s%s\n", mobile ? "phone" : "desktop",
+            nav_buttons ? "buttons" : "", nav_gesture ? (nav_buttons ? "+gesture" : "gesture") : "");
+}
+
 static void setup_input(void) {
     if (fake) return;
     DIR *d = opendir("/dev/input");
@@ -786,6 +1011,7 @@ int main(void) {
     shot_path = getenv("AURORA_SHOT");
     demo_mode = getenv("AURORA_DEMO") && *getenv("AURORA_DEMO") ? atoi(getenv("AURORA_DEMO")) : 0;
     setup_display();
+    setup_mobile();
     make_background();
     load_apps();
     setup_socket();
@@ -856,6 +1082,7 @@ int main(void) {
                 launch_app(appexec);
                 /* open launcher too if requested */
                 if (getenv("AURORA_DEMO_LAUNCHER")) launcher_open = 1;
+                render(); present();
                 dirty = 1;
             }
             if (frame == 70) {

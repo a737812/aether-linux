@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive icon foreground (API 26+): orbital ring + "A" glyph. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- outer orbit -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,54 m-31,0 a31,31 0 1,0 62,0 a31,31 0 1,0 -62,0"
+        android:strokeAlpha="0.85"
+        android:strokeColor="#7DF9FF"
+        android:strokeWidth="2.4" />
+    <!-- inner tilted orbit -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,54 m-38,0 a38,20 0 1,0 76,0 a38,20 0 1,0 -76,0"
+        android:strokeAlpha="0.55"
+        android:strokeColor="#5B8CFF"
+        android:strokeWidth="1.6" />
+    <!-- A glyph -->
+    <path
+        android:fillColor="#E8ECFF"
+        android:pathData="M54,36 L70,74 L63,74 L54,50 L45,74 L38,74 Z" />
+    <!-- crossbar -->
+    <path
+        android:fillColor="#7DF9FF"
+        android:pathData="M47.5,62.5 h13 v5 h-13 z" />
+</vector>

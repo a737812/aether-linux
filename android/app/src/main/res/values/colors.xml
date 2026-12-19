@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Aurora palette -->
+    <color name="aether_bg">#0B1026</color>
+    <color name="aether_panel">#0E1533</color>
+    <color name="aether_window">#1A2348</color>
+    <color name="aether_cyan">#7DF9FF</color>
+    <color name="aether_blue">#5B8CFF</color>
+    <color name="aether_purple">#B66BFF</color>
+    <color name="aether_text">#E8ECFF</color>
+    <color name="aether_muted">#8B96C8</color>
+</resources>

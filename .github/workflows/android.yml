@@ -1,0 +1,221 @@
+name: Android APK
+
+# Builds the Aether Linux for Android app without Gradle: aapt2 -> javac -> d8 ->
+# zipalign -> apksigner. Runs from the root of the aether-linux repository, so the
+# sources live under android/app/src/main and the web UI under assets/www.
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+# Needed for gh release upload/create on tag pushes.
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_ID: com.aether.linux
+  VERSION_NAME: '0.3.0'
+  VERSION_CODE: '3'
+  APK_NAME: aether-android-0.3.0.apk
+  COMPILE_SDK: android-34
+  BUILD_TOOLS_VERSION: '34.0.0'
+  MIN_SDK: '21'
+  TARGET_SDK: '34'
+
+jobs:
+  build:
+    name: Build APK (manual SDK toolchain)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Locate or install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "Using SDK at $SDK"
+          ls -la "$SDK" || true
+
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            for candidate in "$SDK"/cmdline-tools/latest/bin/sdkmanager "$SDK"/cmdline-tools/*/bin/sdkmanager "$SDK"/tools/bin/sdkmanager; do
+              if [ -x "$candidate" ]; then
+                SDKMANAGER="$candidate"
+                break
+              fi
+            done
+          fi
+          echo "sdkmanager: ${SDKMANAGER:-<not found>}"
+
+          need_platform=0
+          need_buildtools=0
+          [ -f "$SDK/platforms/$COMPILE_SDK/android.jar" ] || need_platform=1
+          [ -x "$SDK/build-tools/$BUILD_TOOLS_VERSION/aapt2" ] || need_buildtools=1
+
+          if [ "$need_platform" = "1" ] || [ "$need_buildtools" = "1" ]; then
+            if [ -n "${SDKMANAGER:-}" ]; then
+              # `yes` dies with SIGPIPE once sdkmanager stops reading -> ignore failures.
+              (yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses > /dev/null 2>&1) || true
+              if [ "$need_platform" = "1" ]; then
+                "$SDKMANAGER" --sdk_root="$SDK" "platforms;$COMPILE_SDK" || true
+              fi
+              if [ "$need_buildtools" = "1" ]; then
+                "$SDKMANAGER" --sdk_root="$SDK" "build-tools;$BUILD_TOOLS_VERSION" || true
+              fi
+            else
+              echo "::warning::sdkmanager not available, relying on preinstalled SDK packages"
+            fi
+          fi
+
+          BT="$SDK/build-tools/$BUILD_TOOLS_VERSION"
+          if [ ! -x "$BT/aapt2" ]; then
+            BT="$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -n 1 || true)"
+            echo "::warning::build-tools $BUILD_TOOLS_VERSION missing, falling back to $BT"
+          fi
+
+          echo "BUILD_TOOLS=$BT" >> "$GITHUB_ENV"
+          echo "ANDROID_JAR=$SDK/platforms/$COMPILE_SDK/android.jar" >> "$GITHUB_ENV"
+
+          ls -la "$BT" || true
+          test -f "$SDK/platforms/$COMPILE_SDK/android.jar"
+          test -x "$BT/aapt2"
+          test -x "$BT/d8"
+          test -x "$BT/zipalign"
+          test -x "$BT/apksigner"
+          echo "Toolchain ready: $("$BT/aapt2" version 2>&1 | head -n 1)"
+
+      - name: Build APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=android/app/src/main
+          rm -rf build out
+          mkdir -p build/gen build/classes build/dex out
+
+          # 1) resources -> compiled resource archive (skipped when there is no res/)
+          RES_INPUT=""
+          if [ -d "$SRC/res" ]; then
+            "$BUILD_TOOLS/aapt2" compile --dir "$SRC/res" -o build/res.zip
+            RES_INPUT=build/res.zip
+          else
+            echo "no res/ directory - skipping aapt2 compile"
+          fi
+
+          # 2) link: manifest + android.jar + assets -> unsigned apk + R.java
+          "$BUILD_TOOLS/aapt2" link \
+            -o build/app-unsigned.apk \
+            -I "$ANDROID_JAR" \
+            --manifest "$SRC/AndroidManifest.xml" \
+            -A "$SRC/assets" \
+            --java build/gen \
+            --min-sdk-version "$MIN_SDK" \
+            --target-sdk-version "$TARGET_SDK" \
+            --version-code "$VERSION_CODE" \
+            --version-name "$VERSION_NAME" \
+            --auto-add-overlay \
+            $RES_INPUT
+
+          # 3) javac against android.jar (no AndroidX, no annotations processors)
+          find build/gen "$SRC/java" -name '*.java' -print > build/sources.txt
+          cat build/sources.txt
+          javac -encoding UTF-8 -source 8 -target 8 -nowarn \
+            -bootclasspath "$ANDROID_JAR" \
+            -d build/classes \
+            @build/sources.txt
+
+          # 4) dex
+          find build/classes -name '*.class' -print > build/classes.txt
+          cat build/classes.txt
+          "$BUILD_TOOLS/d8" --lib "$ANDROID_JAR" --min-api "$MIN_SDK" \
+            --output build/dex $(cat build/classes.txt)
+          ls -la build/dex
+
+          # 5) put classes.dex into the apk (python zipfile keeps the layout simple)
+          python3 - <<'PY'
+          import os
+          import zipfile
+
+          apk = 'build/app-unsigned.apk'
+          dex = 'build/dex/classes.dex'
+          assert os.path.isfile(apk), 'missing ' + apk
+          assert os.path.isfile(dex), 'missing ' + dex
+          with zipfile.ZipFile(apk, 'a', zipfile.ZIP_DEFLATED) as zf:
+              names = set(zf.namelist())
+              if 'classes.dex' in names:
+                  raise SystemExit('classes.dex already present in apk')
+              zf.write(dex, 'classes.dex')
+          with zipfile.ZipFile(apk) as zf:
+              print('apk entries:', len(zf.namelist()))
+              print('has classes.dex:', 'classes.dex' in zf.namelist())
+          PY
+
+          # 6) align
+          "$BUILD_TOOLS/zipalign" -f 4 build/app-unsigned.apk build/app-aligned.apk
+
+          # 7) sign with a throwaway CI keystore (dummy passwords, CI self-signing only).
+          #    This key is intentionally public: it only proves the artifact came out of
+          #    this workflow. Use a real keystore in repository secrets before shipping.
+          keytool -genkeypair -v \
+            -keystore build/ci-signing.keystore \
+            -storepass android -keypass android \
+            -alias aether-ci -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Aether CI,OU=CI,O=Aether Linux,L=CI,ST=CI,C=US"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks build/ci-signing.keystore \
+            --ks-key-alias aether-ci \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --out "out/$APK_NAME" \
+            build/app-aligned.apk
+
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "out/$APK_NAME"
+          ls -la out
+          echo "APK ready: out/$APK_NAME"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aether-android-0.3.0
+          path: out/aether-android-0.3.0.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Attach APK to GitHub Release (tag pushes)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          APK="out/$APK_NAME"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+          else
+            gh release create "$TAG" "$APK" \
+              --title "Aether Linux $TAG" \
+              --notes "Aether Android app $VERSION_NAME (versionCode $VERSION_CODE), built from ${GITHUB_SHA}."
+          fi

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Legacy launcher icon (API 21-25). Lives in mipmap-anydpi with no version qualifier
+  so that it is picked on every device below API 26. Artwork = Aurora "A" glyph.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- rounded square plate -->
+    <path
+        android:fillAlpha="0.98"
+        android:fillColor="#0E1533"
+        android:pathData="M16,2 h76 a14,14 0 0 1 14,14 v76 a14,14 0 0 1 -14,14 h-76 a14,14 0 0 1 -14,-14 v-76 a14,14 0 0 1 14,-14 z" />
+    <!-- glow disc -->
+    <path
+        android:fillAlpha="0.8"
+        android:fillColor="#1A2348"
+        android:pathData="M54,56 m-40,0 a40,40 0 1,0 80,0 a40,40 0 1,0 -80,0" />
+    <!-- orbit ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,56 m-28,0 a28,28 0 1,0 56,0 a28,28 0 1,0 -56,0"
+        android:strokeAlpha="0.9"
+        android:strokeColor="#7DF9FF"
+        android:strokeWidth="2.4" />
+    <!-- inner tilted orbit -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,56 m-34,0 a34,18 0 1,0 68,0 a34,18 0 1,0 -68,0"
+        android:strokeAlpha="0.5"
+        android:strokeColor="#5B8CFF"
+        android:strokeWidth="1.6" />
+    <!-- A glyph -->
+    <path
+        android:fillColor="#E8ECFF"
+        android:pathData="M54,40 L69,76 L62,76 L54,53 L46,76 L39,76 Z" />
+    <path
+        android:fillColor="#7DF9FF"
+        android:pathData="M47.5,65 h13 v5 h-13 z" />
+</vector>

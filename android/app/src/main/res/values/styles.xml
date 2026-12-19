@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fullscreen, no action bar. Extends a platform theme so no AndroidX is needed. -->
+    <style name="AetherTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/aether_bg</item>
+        <item name="android:colorBackground">@color/aether_bg</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:colorAccent">@color/aether_cyan</item>
+        <item name="android:windowContentOverlay">@null</item>
+    </style>
+</resources>

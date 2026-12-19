@@ -1,0 +1,357 @@
+/* =====================================================================
+   Aether Linux for Android - Desktop shell (landscape)
+   Draggable windows, taskbar, start menu. Same apps as the phone shell.
+   ===================================================================== */
+
+.dt {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+/* ---------------- desktop surface ---------------- */
+.dt-surface {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.dt-icons {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  bottom: 16px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(auto-fill, 96px);
+  grid-auto-columns: 92px;
+  gap: 4px;
+  align-content: start;
+  z-index: 1;
+}
+.dt-icon {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 92px;
+  height: 94px;
+  padding: 10px 4px 6px;
+  border-radius: 14px;
+  color: var(--text);
+  border: 1px solid transparent;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+.dt-icon:hover { background: rgba(125, 249, 255, 0.07); border-color: rgba(125, 249, 255, 0.28); }
+.dt-icon:active { transform: scale(0.96); }
+.dt-icon-glyph {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  color: var(--cyan);
+  background: radial-gradient(circle at 30% 20%, rgba(125, 249, 255, 0.22), rgba(91, 140, 255, 0.10) 70%);
+  border: 1px solid rgba(125, 249, 255, 0.24);
+  box-shadow: 0 10px 24px rgba(3, 6, 18, 0.45);
+}
+.dt-icon.tone-purple .dt-icon-glyph { color: #d0aaff; border-color: rgba(182, 107, 255, 0.32); background: radial-gradient(circle at 30% 20%, rgba(182, 107, 255, 0.26), rgba(91, 140, 255, 0.1) 70%); }
+.dt-icon.tone-blue .dt-icon-glyph { color: #9bb6ff; border-color: rgba(91, 140, 255, 0.34); }
+.dt-icon-label {
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: center;
+  color: #cfd6f7;
+  max-width: 84px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dt-watermark {
+  position: absolute;
+  right: 22px;
+  bottom: 18px;
+  text-align: right;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.75;
+}
+.dt-watermark-mark {
+  font-size: 40px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: rgba(125, 249, 255, 0.16);
+  text-shadow: 0 0 40px rgba(125, 249, 255, 0.16);
+}
+.dt-watermark-sub {
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(139, 150, 200, 0.55);
+  margin-top: 2px;
+}
+
+/* ---------------- windows ---------------- */
+.dt-win {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  min-width: 300px;
+  min-height: 180px;
+  border-radius: 16px;
+  border: 1px solid rgba(125, 249, 255, 0.16);
+  background: linear-gradient(180deg, #1a2348, #121a3c);
+  box-shadow: 0 22px 60px rgba(2, 5, 15, 0.6);
+  overflow: hidden;
+  animation: winIn 0.18s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+  transition: opacity 0.18s ease, transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+  z-index: 5;
+}
+@keyframes winIn { from { opacity: 0; transform: translateY(12px) scale(0.97); } to { opacity: 1; transform: none; } }
+.dt-win.focused {
+  border-color: rgba(125, 249, 255, 0.45);
+  box-shadow: 0 0 0 1px rgba(125, 249, 255, 0.2), 0 28px 70px rgba(2, 5, 15, 0.7);
+}
+.dt-win.minimized { opacity: 0; transform: scale(0.94) translateY(24px); pointer-events: none; }
+.dt-win.dragging { transition: none; }
+
+.dt-win-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 6px 0 12px;
+  background: linear-gradient(180deg, rgba(125, 249, 255, 0.12), rgba(125, 249, 255, 0));
+  border-bottom: 1px solid rgba(139, 150, 200, 0.16);
+  cursor: grab;
+  touch-action: none;
+}
+.dt-win.dragging .dt-win-bar { cursor: grabbing; }
+.dt-win-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #cfd6f7;
+}
+.dt-win-title .ico { color: var(--cyan); }
+.dt-win-btns {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.win-btn {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  color: var(--muted);
+  transition: background 0.16s ease, color 0.16s ease;
+}
+.win-btn:hover { background: rgba(125, 249, 255, 0.10); color: var(--cyan); }
+.win-btn.close:hover { background: rgba(255, 107, 107, 0.16); color: #ff8b8b; }
+
+.dt-win-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ---------------- taskbar ---------------- */
+.dt-taskbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: calc(52px + var(--safe-bottom));
+  padding: 0 calc(8px + var(--safe-right)) var(--safe-bottom) calc(8px + var(--safe-left));
+  background: rgba(9, 13, 32, 0.94);
+  border-top: 1px solid rgba(125, 249, 255, 0.14);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  z-index: 20;
+}
+
+.dt-start {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 14px 0 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(125, 249, 255, 0.25);
+  background: linear-gradient(180deg, rgba(26, 35, 72, 0.95), rgba(14, 21, 51, 0.95));
+  color: var(--text);
+  font-size: 11.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.12s ease;
+}
+.dt-start .ico { color: var(--cyan); }
+.dt-start:hover { border-color: rgba(125, 249, 255, 0.7); box-shadow: 0 0 0 1px rgba(125, 249, 255, 0.2); }
+.dt-start:active { transform: scale(0.96); }
+.dt-start.open { border-color: var(--cyan); box-shadow: 0 0 0 1px rgba(125, 249, 255, 0.35), 0 0 22px rgba(125, 249, 255, 0.2); }
+
+.dt-tasks {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  padding: 0 2px;
+}
+.dt-tasks::-webkit-scrollbar { display: none; }
+.dt-task {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  max-width: 190px;
+  padding: 0 12px 0 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(139, 150, 200, 0.18);
+  background: rgba(26, 35, 72, 0.55);
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: border-color 0.18s ease, background 0.18s ease, color 0.18s ease;
+  flex: 0 0 auto;
+}
+.dt-task:hover { border-color: rgba(125, 249, 255, 0.4); color: var(--text); }
+.dt-task.active {
+  border-color: rgba(125, 249, 255, 0.55);
+  background: linear-gradient(180deg, rgba(125, 249, 255, 0.16), rgba(91, 140, 255, 0.10));
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 rgba(125, 249, 255, 0.85);
+}
+.dt-task .ico { color: inherit; flex: 0 0 auto; }
+.dt-task-name { overflow: hidden; text-overflow: ellipsis; }
+.dt-tasks-empty {
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(139, 150, 200, 0.55);
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.dt-clock {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 4px 0 8px;
+}
+.dt-clock-text { text-align: right; line-height: 1.2; }
+.dt-clock-time {
+  font-size: 13px;
+  letter-spacing: 0.1em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.dt-clock-date {
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ---------------- start menu ---------------- */
+.dt-startmenu {
+  position: absolute;
+  left: calc(8px + var(--safe-left));
+  bottom: calc(58px + var(--safe-bottom));
+  width: min(430px, calc(100vw - 24px));
+  z-index: 30;
+  padding: 14px;
+  border-radius: 18px;
+  border: 1px solid rgba(125, 249, 255, 0.24);
+  background: linear-gradient(180deg, #16204a, #0e1533);
+  box-shadow: 0 28px 70px rgba(2, 5, 15, 0.7);
+  animation: popIn 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.1) both;
+}
+.dt-startmenu-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.dt-startmenu-title {
+  font-size: 12px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--cyan);
+}
+.dt-startmenu-ver {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+.dt-startmenu-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(94px, 1fr));
+  gap: 8px;
+}
+.dt-startmenu-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-height: 82px;
+  padding: 11px 4px 9px;
+  border-radius: 13px;
+  border: 1px solid var(--line-soft);
+  background: rgba(26, 35, 72, 0.55);
+  color: var(--text);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.12s ease;
+}
+.dt-startmenu-item:hover { border-color: rgba(125, 249, 255, 0.45); background: rgba(125, 249, 255, 0.08); }
+.dt-startmenu-item:active { transform: scale(0.96); }
+.dt-startmenu-item .ico { color: var(--cyan); }
+.dt-startmenu-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ---------------- small landscape screens ---------------- */
+@media (max-height: 420px) {
+  .dt-icons { top: 10px; left: 10px; grid-auto-rows: 84px; }
+  .dt-icon { height: 82px; gap: 6px; padding: 6px 4px 4px; }
+  .dt-icon-glyph { width: 38px; height: 38px; border-radius: 12px; }
+  .dt-taskbar { height: calc(46px + var(--safe-bottom)); }
+  .dt-start { height: 36px; }
+  .dt-task { height: 34px; }
+}

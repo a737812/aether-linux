@@ -10,7 +10,7 @@ echo "[rootfs] assembling in $ROOTFS"
 rm -rf "$ROOTFS"
 mkdir -p "$ROOTFS"
 cp -a "$ROOT/rootfs/." "$ROOTFS/"
-mkdir -p "$ROOTFS"/{bin,sbin,usr/bin,usr/sbin,usr/lib,usr/share,etc,var/lib/aet/files,var/cache/aet/oat,var/log,home/aether,root,tmp,run,proc,sys,dev,lib,lib64,opt,media,mnt}
+mkdir -p "$ROOTFS"/{bin,sbin,usr/bin,usr/sbin,usr/lib,usr/share,etc,var/lib/aet/files,var/cache/aet/oat,var/log,home/aether,root,tmp,run,proc,sys,dev,lib,lib64,opt,media,mnt,system,system/bin}
 mkdir -p "$ROOTFS"/{lib/x86_64-linux-gnu,usr/lib/x86_64-linux-gnu,usr/share/aether/rt,usr/share/aether/common,usr/share/aether/repo,usr/share/aether/apps,usr/share/applications}
 chmod 1777 "$ROOTFS/tmp"
 chmod 700 "$ROOTFS/root"
@@ -27,10 +27,15 @@ fi
 
 # first-party binaries
 install -m 0755 "$OUT/bin/aetherd" "$ROOTFS/sbin/aetherd"
+# System area: preinstalled system apps + core components live in /system (mounted read-only
+# by aetherd). /usr/bin only holds symlinks so packages installed by aet can never modify them.
 for b in aetherctl aet avm aot abcc abcasm aurora-desktop aurora-term aurora-files \
          aurora-store aurora-settings aurora-edit aurora-calc aurora-about; do
-  install -m 0755 "$OUT/bin/$b" "$ROOTFS/usr/bin/$b"
+  install -m 0755 "$OUT/bin/$b" "$ROOTFS/system/bin/$b"
+  ln -sf "/system/bin/$b" "$ROOTFS/usr/bin/$b"
 done
+echo "Aether Linux 0.3.0" > "$ROOTFS/system/VERSION"
+( cd "$ROOTFS/system/bin" && sha256sum * > "$ROOTFS/system/manifest.sha256" )
 ln -sf /sbin/aetherd "$ROOTFS/sbin/init"
 
 # TinyCC (runtime AOT compiler)

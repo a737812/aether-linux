@@ -260,6 +260,50 @@ static void start_services(void) {
     }
 }
 
+/* /system is the read-only system area (preinstalled apps + core components).
+ * An external system device is preferred; otherwise the initramfs-baked /system
+ * is bind-remounted read-only so packages installed by aet can never modify it. */
+static void setup_system_ro(void) {
+    static const char *cands[] = { "/dev/vdc", "/dev/vdc1", "/dev/sdc", "/dev/sdc1", NULL };
+    mkdir_p("/system", 0755);
+    for (int i = 0; cands[i]; i++) {
+        if (!path_exists(cands[i])) continue;
+        if (mount(cands[i], "/system", "ext4", MS_RDONLY, NULL) == 0) {
+            logmsg("aetherd: /system mounted read-only from %s", cands[i]);
+            return;
+        }
+    }
+    if (mount("/system", "/system", NULL, MS_BIND, NULL) == 0 &&
+        mount(NULL, "/system", NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) == 0) {
+        logmsg("aetherd: /system is read-only (system area protected)");
+    } else {
+        logmsg("aetherd: WARNING: /system could not be remounted read-only: %s", strerror(errno));
+    }
+}
+
+static int boot_has(const char *key) {
+    char *cmd = read_whole("/proc/cmdline");
+    return cmd && strstr(cmd, key) != NULL;
+}
+
+static void write_motd(void) {
+    int desktop = (strcmp(g_runlevel, "desktop") == 0);
+    char buf[640];
+    snprintf(buf, sizeof(buf),
+        "\n  AETHER LINUX 0.3.0 \"Aurora\"\n  ----------------------------\n"
+        "  %s\n"
+        "  aetherctl status      init control\n"
+        "  aet list              installed packages\n"
+        "  aet update            refresh remote sources (official + community)\n"
+        "  aet install <name>    install a package\n"
+        "  abcc / avm / aot      AetherRT bytecode toolchain\n"
+        "  %s\n",
+        desktop ? "Desktop is running (Aurora Desktop)." : "Shell runlevel (no desktop). Start it with: aetherctl runlevel desktop",
+        desktop ? "Reboot and pick the \"(shell)\" entry for a root shell." : "Run 'aetherctl runlevel desktop' to return to Aurora Desktop.");
+    int f = open("/etc/motd", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (f >= 0) { ssize_t r = write(f, buf, strlen(buf)); (void)r; close(f); }
+}
+
 static void start_desktop(void) {
     if (g_desktop_pid > 0) return;
     pid_t pid = fork();
@@ -276,12 +320,16 @@ static void start_desktop(void) {
         setenv("TERM", "linux", 1);
         setenv("LANG", "C.UTF-8", 1);
         setenv("XDG_CONFIG_HOME", "/home/aether/.config", 1);
+        if (boot_has("aether.mobile=1")) setenv("AURORA_MOBILE", "1", 1);
+        if (boot_has("aether.nav=buttons")) setenv("AURORA_NAV", "buttons", 1);
+        else if (boot_has("aether.nav=gesture")) setenv("AURORA_NAV", "gesture", 1);
         execl("/usr/bin/aurora-desktop", "aurora-desktop", (char *)NULL);
         execl("/bin/sh", "sh", "-c", "echo 'aetherd: aurora-desktop not found'; exec sh", (char *)NULL);
         _exit(127);
     }
     g_desktop_pid = pid;
-    logmsg("aetherd: runlevel=desktop, aurora-desktop pid %d", (int)pid);
+    logmsg("aetherd: runlevel=desktop, aurora-desktop pid %d (%s)", (int)pid,
+           boot_has("aether.mobile=1") ? "phone mode" : "desktop mode");
 }
 
 static void start_shell(void) {
@@ -322,6 +370,7 @@ static void set_runlevel(const char *rl) {
     kill_pid(&g_shell_pid, SIGTERM);
     start_runlevel();
     logmsg("aetherd: switched to runlevel %s", g_runlevel);
+    write_motd();
 }
 
 static void handle_client(int fd) {
@@ -334,51 +383,51 @@ static void handle_client(int fd) {
     out[0] = 0;
     if (strcmp(buf, "status") == 0 || strcmp(buf, "ping") == 0) {
         snprintf(out, sizeof(out),
-                 "aetherd: running\\npid: %d\\nrunlevel: %s\\nservices: %d\\ndesktop_pid: %d\\n",
+                 "aetherd: running\npid: %d\nrunlevel: %s\nservices: %d\ndesktop_pid: %d\n",
                  (int)getpid(), g_runlevel, nsvc, (int)g_desktop_pid);
     } else if (strcmp(buf, "list") == 0) {
         size_t off = 0;
         for (int i = 0; i < nsvc && off < sizeof(out) - 128; i++)
-            off += (size_t)snprintf(out + off, sizeof(out) - off, "%s %s pid=%d restarts=%d\\n",
+            off += (size_t)snprintf(out + off, sizeof(out) - off, "%s %s pid=%d restarts=%d\n",
                                     svcs[i].name, svcs[i].pid > 0 ? "running" : "stopped", (int)svcs[i].pid, svcs[i].restarts);
-        if (!off) snprintf(out, sizeof(out), "no services configured\\n");
+        if (!off) snprintf(out, sizeof(out), "no services configured\n");
     } else if (strncmp(buf, "start ", 6) == 0) {
         const char *nm = buf + 6;
         int found = 0;
         for (int i = 0; i < nsvc; i++) if (strcmp(svcs[i].name, nm) == 0) {
             if (svcs[i].pid <= 0) { svcs[i].pid = spawn_sh(svcs[i].cmd, "/root", "root"); svcs[i].last_start = time(NULL); }
-            snprintf(out, sizeof(out), "ok %s pid=%d\\n", nm, (int)svcs[i].pid);
+            snprintf(out, sizeof(out), "ok %s pid=%d\n", nm, (int)svcs[i].pid);
             found = 1;
         }
-        if (!found) snprintf(out, sizeof(out), "error: no such service '%s'\\n", nm);
+        if (!found) snprintf(out, sizeof(out), "error: no such service '%s'\n", nm);
     } else if (strncmp(buf, "stop ", 5) == 0) {
         const char *nm = buf + 5;
         int found = 0;
         for (int i = 0; i < nsvc; i++) if (strcmp(svcs[i].name, nm) == 0) {
             if (svcs[i].pid > 0) { kill(svcs[i].pid, SIGTERM); svcs[i].pid = 0; }
-            snprintf(out, sizeof(out), "ok %s stopped\\n", nm);
+            snprintf(out, sizeof(out), "ok %s stopped\n", nm);
             found = 1;
         }
-        if (!found) snprintf(out, sizeof(out), "error: no such service '%s'\\n", nm);
+        if (!found) snprintf(out, sizeof(out), "error: no such service '%s'\n", nm);
     } else if (strncmp(buf, "runlevel ", 9) == 0) {
         set_runlevel(buf + 9);
-        snprintf(out, sizeof(out), "ok runlevel=%s\\n", g_runlevel);
+        snprintf(out, sizeof(out), "ok runlevel=%s\n", g_runlevel);
     } else if (strcmp(buf, "reboot") == 0) {
-        snprintf(out, sizeof(out), "rebooting...\\n");
+        snprintf(out, sizeof(out), "rebooting...\n");
         ssize_t r = write(fd, out, strlen(out)); (void)r;
         sync(); close(fd);
         logmsg("aetherd: reboot requested");
         reboot(RB_AUTOBOOT);
         exit(0);
     } else if (strcmp(buf, "poweroff") == 0) {
-        snprintf(out, sizeof(out), "powering off...\\n");
+        snprintf(out, sizeof(out), "powering off...\n");
         ssize_t r = write(fd, out, strlen(out)); (void)r;
         sync(); close(fd);
         logmsg("aetherd: poweroff requested");
         reboot(RB_POWER_OFF);
         exit(0);
     } else {
-        snprintf(out, sizeof(out), "commands: status | list | start <svc> | stop <svc> | runlevel <x> | reboot | poweroff\\n");
+        snprintf(out, sizeof(out), "commands: status | list | start <svc> | stop <svc> | runlevel <x> | reboot | poweroff\n");
     }
     if (out[0]) {
         ssize_t r = write(fd, out, strlen(out));
@@ -441,7 +490,7 @@ static void reap_children(void) {
 
 int main(int argc, char **argv) {
     if (argc > 1 && (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0)) {
-        printf("aetherd 0.2.0 (Aether Linux init)\n");
+        printf("aetherd 0.3.0 (Aether Linux init)\n");
         return 0;
     }
     int is_pid1 = (getpid() == 1);
@@ -463,12 +512,13 @@ int main(int argc, char **argv) {
             _exit(0);
         }
         waitpid(-1, NULL, 0);
-        logmsg("aetherd: Aether Linux 0.2.0 'Aurora' booting (kernel init)");
+        logmsg("aetherd: Aether Linux 0.3.0 'Aurora' booting (kernel init)");
     }
-    if (is_pid1) { setup_persist(); start_network(); }
+    if (is_pid1) { setup_persist(); setup_system_ro(); start_network(); }
 
     detect_runlevel();
     logmsg("aetherd: runlevel=%s", g_runlevel);
+    if (is_pid1) write_motd();
     setup_socket();
     if (is_pid1) {
         for (int i = 0; i < nsvc; i++) svcs[i].autostart = 1;

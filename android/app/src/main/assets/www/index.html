@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<meta name="theme-color" content="#0b1026" />
+<meta name="format-detection" content="telephone=no" />
+<title>Aether</title>
+<link rel="stylesheet" href="css/base.css" />
+<link rel="stylesheet" href="css/phone.css" />
+<link rel="stylesheet" href="css/desktop.css" />
+<link rel="stylesheet" href="css/apps.css" />
+</head>
+<body>
+  <div id="app" class="app-root" role="application" aria-label="Aether Linux"></div>
+  <div id="toast-layer" class="toast-layer" aria-live="polite"></div>
+
+  <!-- Classic scripts on purpose: ES modules are blocked on file:// origins. -->
+  <script src="js/core.js"></script>
+  <script src="js/net.js"></script>
+  <script src="js/app-repo.js"></script>
+  <script src="js/app-terminal.js"></script>
+  <script src="js/app-misc.js"></script>
+  <script src="js/phone.js"></script>
+  <script src="js/desktop.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
