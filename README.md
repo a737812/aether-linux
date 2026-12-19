@@ -15,17 +15,20 @@
 
 | 层 | 组件 | 说明 |
 |---|---|---|
-| 内核 | Linux 6.6 LTS (x86_64) | 主线内核 + Aether 配置片段（fbdev/DRM bochs、evdev、squashfs、virtio） |
+| 内核 | Linux 6.6 LTS (x86_64 · aarch64) | 主线内核 + Aether 配置片段（fbdev/DRM、evdev、virtio、ext4） |
 | 用户态基座 | BusyBox（静态） | 基础 POSIX 工具；其余关键组件全部自研 |
-| init | **aetherd** (PID 1) | 挂载、设备、服务监管、runlevel、Unix socket 控制面 + **aetherctl** |
-| 包管理器 | **aet** | 原子安装/卸载/依赖解析/本地仓库/构建工具 |
+| init | **aetherd** (PID 1) | 挂载、设备、服务监管（`/etc/aether/services.conf`）、runlevel、Unix socket 控制面 + **aetherctl** |
+| 包管理器 | **aet** | 原子安装/卸载/依赖解析/本地仓库/远程源/构建工具 |
 | 包格式 | **.asp** 软件包 · **.axp** 安装包 | 类似 `.apk` 的 ZIP 容器，带元数据、图标、桌面入口、校验清单 |
 | 运行时 | **AetherRT**（类 ART） | 自研 `.abc` 字节码 · `abcc` 编译器 · `avm` 解释器 · `aot` AOT 翻译器（abc→C→tcc→原生 ELF `.oat`） |
 | 桌面 | **Aurora Desktop**（极光桌面） | 自研 fbdev 合成器/窗口管理器/面板/启动器 + AGP 图形协议 + 内置应用 |
-| 应用 | 终端、文件、商店、设置、编辑器、计算器、关于 | 既可以是原生 ELF 安装包，也可以是字节码安装包 |
+| 应用仓库 | **Aether Store** (`aurora-store`) | 顶部 **Official / Community** 两个标签页；一键安装（下载 → sha256 校验 → 解包 → AOT）；社区页醒目恶意软件警告 |
+| 手机版 | **Phone edition** | 竖屏布局、顶部状态栏、**三大金刚键导航栏**（返回/主页/最近）+ **全面屏手势**（边缘内滑返回、底部上滑主页、上滑停顿最近任务），内核参数 `aether.mobile=1` 或 GRUB 的 Phone 菜单项；与桌面版功能一致 |
+| 系统区 | **/system（只读）** | 预装应用与核心组件放在 `/system/bin`，由 aetherd 以只读方式挂载；`/usr/bin` 只是符号链接，外来包装不进系统区 |
 | 持久化 | 挂载的 virtio/sata 磁盘自动格式化为 ext2 并绑定 `/etc/aether`、`/var/lib/aet`、`/var/cache/aet`、`/home` | 无盘则为 live 内存运行 |
 | 网络 | 内核 virtio-net/e1000 驱动 + busybox `udhcpc`（`/etc/aether/net-start.sh`） | DHCP 自动配置 `eth0` |
-| 远程源 | `aet update / remote / search / install <name|url>`，多源回退 + sha256 强制校验 | 官方源 + 极客仓库（GitHub / Gitee 双源） |
+| 远程源 | `aet update / remote / search / install <name|url>`，多源回退 + sha256 强制校验 | `repo.conf` 中按 `official` / `community` 标记的官方源 + 极客仓库（GitHub / Gitee 双源） |
+| Android 应用 | `android/`（GitHub Actions 构建 APK） | 一个 APK 可启动 **Phone 手机版** 或 **Desktop 电脑版**界面，内置应用仓库（真实拉取索引 + sha256 校验 + 一键安装） |
 
 ## 两种包，一个容器
 
@@ -39,6 +42,7 @@
 - 官方源：https://github.com/a737812/aether-linux-repo （Gitee 镜像：https://gitee.com/geeksy/aether-linux-repo）
 - 极客仓库（PR 提交源码，GitHub Actions 自动审核构建，发布到 `dist` 分支；已作为默认源写入 `/etc/aether/repo.conf`）：https://github.com/a737812/aether-linux-community · https://gitee.com/geeksy/aether-linux-community
 - 说明：`docs/REPOSITORIES.md`
+- 在桌面里打开 **Store** 即可浏览官方 / 社区两个源并一键安装；或者在终端里：
 
 ```sh
 aet remote          # 查看远程源
@@ -53,34 +57,43 @@ aet install fib     # 远程拉包（sha256 校验 → AOT → 安装）
 # 在 GitHub Actions 里自动构建：内核 + BusyBox + tcc + 自研组件 + 示例包 + ISO + QEMU 冒烟测试
 git push  # 或 Actions 页面手动 Run workflow
 
-# 本地运行构建出的镜像
-qemu-system-x86_64 -m 512 -cdrom aether-linux-0.2.0-x86_64.iso
+# 本地运行构建出的镜像（桌面版）
+qemu-system-x86_64 -m 512 -cdrom aether-linux-0.3.0-x86_64.iso
+
+# 手机版（或在 GRUB 菜单选择 "Phone mode"）
+qemu-system-x86_64 -m 512 -kernel out/vmlinuz -initrd out/initrd.cpio.gz \
+  -append "rdinit=/sbin/aetherd aether.runlevel=desktop aether.mobile=1 console=tty0"
 ```
 
-启动后进入 **Aurora Desktop**。极客可以在 GRUB 菜单选 *Aether Linux (shell)* 直接进 `runlevel=shell`，
+启动后进入 **Aurora Desktop**。极客可以在 GRUB 菜单选 *Aether Linux (shell runlevel)* 直接进 `runlevel=shell`，
 或在终端里运行 `aetherctl status` / `aet list` / `abcc --help`。
+
+多架构：`vmlinuz`/`initrd` 之外，CI 的 **arm64** workflow 会交叉构建 aarch64 内核 + initrd 并用 QEMU 冒烟（见 `docs/ARM64.md`）。
+Android 应用在 CI 的 **Android APK** workflow 里构建（见 `docs/ANDROID.md`）。
 
 ## 仓库结构
 
 ```
-docs/       架构、包格式、字节码规范、桌面设计、路线图
+docs/       架构、包格式、字节码规范、桌面设计、路线图、Android / ARM64 说明
 system/     自研核心源码（C）
   init/       aetherd, aetherctl
   aet/        aet 包管理器 + zip/sha256
   runtime/    aetrt 运行时库, avm 解释器, aot AOT 翻译器, abcc 编译器, abcasm 汇编器
-  aurora/     Aurora Desktop 合成器 + AGP 协议客户端 + 内置应用
+  aurora/     Aurora Desktop 合成器 + AGP 协议客户端 + 内置应用（含 Aether Store）
   common/     AGP 协议头、8x16 字体、通用工具
 rootfs/     根文件系统骨架（/etc/aether 配置、默认用户）
 packages/   内置示例包源码（.asp / .axp）
-scripts/    构建脚本（内核、busybox、tcc、rootfs、ISO）
-.github/    CI：构建 + QEMU 冒烟测试 + Release
+android/    Android 应用（WebView 壳 + Phone / Desktop 两套 UI）
+scripts/    构建脚本（内核、busybox、tcc、rootfs、ISO、arm64）与测试
+.github/    CI：x86_64 构建 + QEMU 冒烟 + arm64 + Android APK + Release
 ```
 
 ## 设计原则
 
 1. **自研优先，但不重复造轮子到无法使用**：init、包管理、运行时、桌面全部自研；内核用主线 Linux，基础 POSIX 命令用 BusyBox。
-2. **普通人与极客共用一套系统**：普通人有图形桌面 + 应用商店 + 一键安装；极客有 shell runlevel、字节码编译器、AOT、`aetherctl`、`aet build`。
+2. **普通人与极客共用一套系统**：普通人有图形桌面 + 应用仓库 + 一键安装 + 手机版；极客有 shell runlevel、字节码编译器、AOT、`aetherctl`、`aet build`。
 3. **软件包是系统的一部分，安装包是用户的资产**：`.asp` 面向依赖与系统组件，`.axp` 面向桌面应用，可签名、可校验。
-4. **一切可复现**：全部在 GitHub Actions 从源码构建，产出 ISO 与示例包。
+4. **系统区只读，用户包隔离**：`/system` 只读，`aet` 只能写 `/opt/aet`、`/var`、`/home`（SELinux 暂不启用，理由见 `docs/ROADMAP.md`）。
+5. **一切可复现**：全部在 GitHub Actions 从源码构建，产出 ISO、arm64 镜像、Android APK 与示例包。
 
-版本：**0.2.0 "Aurora"** · 许可：Apache-2.0
+版本：**0.3.0 "Aurora"** · 许可：Apache-2.0
