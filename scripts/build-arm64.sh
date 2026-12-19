@@ -608,7 +608,8 @@ smoke_test() {
   # there is no aether.net= switch, so we simply attach a NIC and let
   # /etc/aether/net-start.sh do DHCP (it degrades gracefully without one).
   if [ "$SMOKE_NIC" = 1 ]; then
-    args+=(-netdev user,id=n0 -device virtio-net-pci,netdev=n0)
+    # romfile= avoids requiring ipxe efi-virtio.rom on minimal QEMU installs
+    args+=(-netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile=)
   fi
   log "launching: $QEMU ${args[*]:0:8} ..."
   "$QEMU" "${args[@]}" >"$OUT/qemu-smoke.err" 2>&1 &

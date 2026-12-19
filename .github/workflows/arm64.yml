@@ -46,7 +46,7 @@ jobs:
             build-essential bison flex bc libssl-dev libelf-dev libncurses-dev \
             cpio gzip xz-utils bzip2 zlib1g-dev ca-certificates curl wget \
             gcc-aarch64-linux-gnu libc6-arm64-cross libc6-dev-arm64-cross \
-            qemu-system-arm
+            qemu-system-arm ipxe-qemu
           # libc6-arm64-cross ships the runtime only (libc.so.6, ld-linux-aarch64.so.1)
           # libc6-dev-arm64-cross ships headers + libc.a + crt1.o (needed for the
           # static arm64 busybox and for linking our own binaries).
