@@ -86,6 +86,9 @@ chmod 0755 "$ROOTFS/etc/aether/net-start.sh" "$ROOTFS/etc/aether/udhcpc.script" 
 
 # preinstall example packages (triggers install-time AOT for bytecode apps)
 export AET_ROOT="$ROOTFS" AET_REPO="$ROOTFS/usr/share/aether/repo"
+# /usr/bin/* are symlinks into /system/bin; the host cannot follow those absolute links,
+# so point the install-time AOT step at the host-built aot binary explicitly.
+export AET_AOT="$OUT/bin/aot"
 "$OUT/bin/aet" install hello
 "$OUT/bin/aet" install fib
 "$OUT/bin/aet" install native-hello

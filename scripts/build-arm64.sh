@@ -196,7 +196,7 @@ KCONFIG_REQUIRED=(
   PCI PCI_HOST_GENERIC VIRTIO VIRTIO_MMIO VIRTIO_PCI VIRTIO_BLK VIRTIO_NET
   EXT4_FS
   DRM DRM_KMS_HELPER DRM_FBDEV_EMULATION DRM_VIRTIO_GPU
-  FB FRAMEBUFFER_CONSOLE FONT_SUPPORT FONT_8X16
+  FB FRAMEBUFFER_CONSOLE FONT_SUPPORT FONT_8x16
   INPUT_EVDEV
   NET INET UNIX PACKET NETDEVICES
   BINFMT_ELF BINFMT_SCRIPT
@@ -206,7 +206,7 @@ kconfig_hint() {
   case "$1" in
     DRM_VIRTIO_GPU|DRM_KMS_HELPER) echo "no /dev/fb0 -> aurora-desktop exits(1), no AURORA_READY (needs DRM=y, PCI=y, VIRTIO=y)" ;;
     DRM_FBDEV_EMULATION)          echo "virtio-gpu without fbdev emulation -> no /dev/fb0" ;;
-    FB|FRAMEBUFFER_CONSOLE|FONT_SUPPORT|FONT_8X16) echo "fbdev/fbcon missing -> /dev/fb0 and VT console unavailable" ;;
+    FB|FRAMEBUFFER_CONSOLE|FONT_SUPPORT|FONT_8x16) echo "fbdev/fbcon missing -> /dev/fb0 and VT console unavailable" ;;
     SERIAL_AMBA_PL011*|SERIAL_CORE*) echo "PL011 console missing -> no serial output at all on -M virt" ;;
     ARM_AMBA)                     echo "PL011 driver depends on CONFIG_ARM_AMBA" ;;
     ARM_GIC|ARM_GIC_V3|ARM_ARCH_TIMER) echo "no interrupt controller / arch timer -> kernel hangs before any output (QEMU virt uses GICv2 by default)" ;;
