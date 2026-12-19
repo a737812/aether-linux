@@ -33,7 +33,7 @@
 
 /* palette */
 #define C_DEEP     0x0b1026
-#define C_CYAN     0x7df9ff
+static unsigned int C_CYAN = 0x7df9ff;
 #define C_BLUE     0x5b8cff
 #define C_PURPLE   0xb66bff
 #define C_TEXT     0xe8ecff
@@ -95,6 +95,12 @@ static int gdown = 0, gx0 = 0, gy0 = 0, gedge = 0, gbottom = 0;
 static long long gt0 = 0;
 static int gesture_fired = 0;
 static long long now_ms(void);
+
+/* user settings (/etc/aether/desktop.conf, editable by aurora-settings) */
+static int g_bright = 100;
+static char g_wallpaper[24] = "aurora";
+static char g_nav[16] = "";
+static long long g_cfg_last = 0;
 
 static void on_sig(int s) { (void)s; g_run = 0; }
 
@@ -179,16 +185,25 @@ static double fsin(double x) {
     return x * (1 - x2 / 6 + x2 * x2 / 120 - x2 * x2 * x2 / 5040);
 }
 static void make_background(void) {
+    free(bg);
     bg = (unsigned int *)malloc((size_t)SW * SH * 4);
+    unsigned int top = 0x070b1e, bot = 0x121d47;
+    unsigned int c1 = C_CYAN, c2 = 0x5b8cff, c3 = 0xb66bff;
+    int ribbons = 3, stars = 140;
+    if (strcmp(g_wallpaper, "space") == 0) { top = 0x02030a; bot = 0x0a1030; c2 = 0x2a4a9c; ribbons = 2; stars = 320; }
+    else if (strcmp(g_wallpaper, "sunset") == 0) { top = 0x1a0a1e; bot = 0x4a1c2c; c1 = 0xffb347; c2 = 0xff6b6b; c3 = 0xb64bff; }
+    else if (strcmp(g_wallpaper, "violet") == 0) { top = 0x0b0824; bot = 0x241448; c1 = 0xb66bff; c2 = 0x7a5cff; c3 = 0xff6be0; }
+    else if (strcmp(g_wallpaper, "mono") == 0) { top = 0x0b0b0e; bot = 0x2a2a33; c1 = 0x8b96c8; c2 = 0x4a5578; c3 = 0x6a7598; ribbons = 2; stars = 90; }
+    else if (strcmp(g_wallpaper, "solid") == 0) { top = 0x0b1026; bot = 0x0b1026; ribbons = 0; stars = 0; }
     for (int y = 0; y < SH; y++) {
         for (int x = 0; x < SW; x++) {
-            unsigned int c = lerp_color(0x070b1e, 0x121d47, y * 255 / SH, 255);
+            unsigned int c = lerp_color(top, bot, y * 255 / SH, 255);
             bg[(long)y * SW + x] = c;
         }
     }
     /* aurora ribbons */
-    for (int pass = 0; pass < 3; pass++) {
-        unsigned int col = pass == 0 ? C_CYAN : (pass == 1 ? C_BLUE : C_PURPLE);
+    for (int pass = 0; pass < ribbons; pass++) {
+        unsigned int col = pass == 0 ? c1 : (pass == 1 ? c2 : c3);
         double amp = 34 + pass * 10;
         double base = SH * (0.22 + pass * 0.09);
         double freq = 0.006 + pass * 0.002;
@@ -205,7 +220,7 @@ static void make_background(void) {
         }
     }
     /* stars */
-    for (int i = 0; i < 140; i++) {
+    for (int i = 0; i < stars; i++) {
         unsigned int h = (unsigned int)(i * 2654435761u);
         int x = (int)(h % (unsigned int)SW);
         int y = (int)((h >> 10) % (unsigned int)SH);
@@ -540,6 +555,9 @@ static int key2ascii(unsigned short code, int shift) {
     case KEY_KPMINUS: return '-';
     case KEY_KPENTER: return AGP_KEY_ENTER;
     case KEY_F2: return 1005;
+    case KEY_SYSRQ: return 1010;
+    case KEY_PRINT: return 1010;
+    case KEY_F12: return 1010;
     default: return 0;
     }
 }
@@ -549,7 +567,47 @@ static void panel_task_rect(int i, int *x, int *w) {
     *w = 140;
 }
 
+static void take_screenshot(void) {
+    mkdir("/home/aether/Pictures", 0755);
+    time_t tt = time(NULL);
+    struct tm *tm = localtime(&tt);
+    char path[160];
+    snprintf(path, sizeof(path), "/home/aether/Pictures/screenshot-%04d%02d%02d-%02d%02d%02d.bmp",
+             tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday, tm->tm_hour, tm->tm_min, tm->tm_sec);
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    int row = (SW * 3 + 3) & ~3;
+    int isz = row * SH, fsz = 54 + isz;
+    unsigned char h[54];
+    memset(h, 0, sizeof(h));
+    h[0] = 'B'; h[1] = 'M';
+    h[2] = (unsigned char)(fsz & 255); h[3] = (unsigned char)((fsz >> 8) & 255);
+    h[4] = (unsigned char)((fsz >> 16) & 255); h[5] = (unsigned char)((fsz >> 24) & 255);
+    h[10] = 54; h[14] = 40;
+    h[18] = (unsigned char)(SW & 255); h[19] = (unsigned char)((SW >> 8) & 255); h[20] = (unsigned char)((SW >> 16) & 255);
+    h[22] = (unsigned char)(SH & 255); h[23] = (unsigned char)((SH >> 8) & 255); h[24] = (unsigned char)((SH >> 16) & 255);
+    h[26] = 1; h[28] = 24;
+    h[34] = (unsigned char)(isz & 255); h[35] = (unsigned char)((isz >> 8) & 255);
+    h[36] = (unsigned char)((isz >> 16) & 255); h[37] = (unsigned char)((isz >> 24) & 255);
+    fwrite(h, 1, 54, f);
+    unsigned char *line = (unsigned char *)malloc((size_t)row);
+    for (int y = SH - 1; y >= 0; y--) {
+        memset(line, 0, (size_t)row);
+        for (int x = 0; x < SW; x++) {
+            unsigned int c = screen[(long)y * SW + x];
+            line[x * 3 + 0] = (unsigned char)(c & 255);
+            line[x * 3 + 1] = (unsigned char)((c >> 8) & 255);
+            line[x * 3 + 2] = (unsigned char)((c >> 16) & 255);
+        }
+        fwrite(line, 1, (size_t)row, f);
+    }
+    free(line);
+    fclose(f);
+    fprintf(stderr, "aurora-desktop: screenshot saved to %s\n", path);
+}
+
 static void key_press(int ch) {
+    if (ch == 1010) { take_screenshot(); return; }
     if (launcher_open) {
         if (ch == AGP_KEY_ESC) { launcher_open = 0; }
         return;
@@ -886,9 +944,24 @@ static void render(void) {
 
 static void present(void) {
     if (fake || !fbmem) return;
+    int bri = g_bright; if (bri < 10) bri = 10; if (bri > 100) bri = 100;
     if (fb_bpp == 32) {
-        for (int y = 0; y < SH; y++)
-            memcpy(fbmem + (long)y * fb_line + 0, screen + (long)y * SW, (size_t)SW * 4);
+        if (bri >= 100) {
+            for (int y = 0; y < SH; y++)
+                memcpy(fbmem + (long)y * fb_line + 0, screen + (long)y * SW, (size_t)SW * 4);
+        } else {
+            /* software display brightness (no backlight hardware in QEMU) */
+            unsigned int lut[256];
+            for (int i = 0; i < 256; i++) lut[i] = (unsigned int)(i * bri / 100);
+            for (int y = 0; y < SH; y++) {
+                unsigned int *dst = (unsigned int *)(fbmem + (long)y * fb_line);
+                const unsigned int *src = screen + (long)y * SW;
+                for (int x = 0; x < SW; x++) {
+                    unsigned int c = src[x];
+                    dst[x] = (lut[(c >> 16) & 255] << 16) | (lut[(c >> 8) & 255] << 8) | lut[c & 255];
+                }
+            }
+        }
     } else if (fb_bpp == 16) {
         unsigned short *d = (unsigned short *)fbmem;
         int stride = fb_line / 2;
@@ -896,6 +969,7 @@ static void present(void) {
             for (int x = 0; x < SW; x++) {
                 unsigned int c = screen[(long)y * SW + x];
                 unsigned int r = (c >> 19) & 0x1f, g = (c >> 10) & 0x3f, b = (c >> 3) & 0x1f;
+                if (bri < 100) { r = r * bri / 100; g = g * bri / 100; b = b * bri / 100; }
                 d[(long)y * stride + x] = (unsigned short)((r << 11) | (g << 5) | b);
             }
     }
@@ -955,6 +1029,33 @@ static int cmdline_has(const char *key) {
     fclose(f);
     return strstr(buf, key) != NULL;
 }
+static void load_desktop_conf(void) {
+    const char *p = getenv("AETHER_DESKTOP_CONF");
+    if (!p || !*p) p = "/etc/aether/desktop.conf";
+    FILE *f = fopen(p, "r");
+    if (!f) return;
+    char line[200];
+    while (fgets(line, sizeof(line), f)) {
+        char *nl = strchr(line, '\n'); if (nl) *nl = 0;
+        if (!line[0] || line[0] == '#') continue;
+        char *eq = strchr(line, '=');
+        if (!eq) continue;
+        *eq = 0;
+        const char *k = line, *v = eq + 1;
+        if (strcmp(k, "brightness") == 0) { int b = atoi(v); if (b < 10) b = 10; if (b > 100) b = 100; g_bright = b; }
+        else if (strcmp(k, "wallpaper") == 0) { if (*v) snprintf(g_wallpaper, sizeof(g_wallpaper), "%.15s", v); }
+        else if (strcmp(k, "accent") == 0) { unsigned int c = (unsigned int)strtoul(v, NULL, 0); if (c) C_CYAN = c; }
+        else if (strcmp(k, "nav") == 0) snprintf(g_nav, sizeof(g_nav), "%.9s", v);
+    }
+    fclose(f);
+}
+static void apply_nav_conf(void) {
+    if (!g_nav[0]) return;
+    if (strcmp(g_nav, "buttons") == 0) { nav_buttons = 1; nav_gesture = 0; }
+    else if (strcmp(g_nav, "gesture") == 0) { nav_buttons = 0; nav_gesture = 1; }
+    else if (strcmp(g_nav, "both") == 0) { nav_buttons = 1; nav_gesture = 1; }
+    else if (strcmp(g_nav, "off") == 0) { nav_buttons = 0; nav_gesture = 0; }
+}
 static void setup_mobile(void) {
     const char *m = getenv("AURORA_MOBILE");
     const char *n = getenv("AURORA_NAV");
@@ -963,6 +1064,8 @@ static void setup_mobile(void) {
     if (SW < 600 && SH > SW) mobile = 1; /* portrait framebuffer => phone layout */
     if (n && strcmp(n, "gesture") == 0) nav_buttons = 0;
     else if (n && strcmp(n, "buttons") == 0) nav_gesture = 0;
+    load_desktop_conf();
+    apply_nav_conf();
     fprintf(stderr, "aurora-desktop: mode=%s nav=%s%s\n", mobile ? "phone" : "desktop",
             nav_buttons ? "buttons" : "", nav_gesture ? (nav_buttons ? "+gesture" : "gesture") : "");
 }
@@ -1072,6 +1175,15 @@ int main(void) {
         time_t now = time(NULL);
         struct tm *tm = localtime(&now);
         if (tm->tm_min != clock_last_min) { clock_last_min = tm->tm_min; dirty = 1; }
+        if (now_ms() - g_cfg_last >= 700) {
+            char oldwall[24];
+            snprintf(oldwall, sizeof(oldwall), "%s", g_wallpaper);
+            g_cfg_last = now_ms();
+            load_desktop_conf();
+            apply_nav_conf();
+            if (strcmp(oldwall, g_wallpaper) != 0) { make_background(); dirty = 1; }
+            dirty = 1; /* cheap full redraw also refreshes accent colour */
+        }
         if (dirty) { render(); present(); }
         frame++;
         if (demo_mode) {

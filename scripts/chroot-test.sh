@@ -27,6 +27,7 @@ echo "== chroot-test: aet install bytecode app (triggers AOT via tcc)"
 aet remove hello >/dev/null 2>&1 || true
 aet install hello
 ls -la /var/cache/aet/oat/org.aether.hello/app.oat
+test -s /etc/ssl/certs/ca-certificates.crt || { echo "chroot-test: CA bundle missing"; exit 1; }
 echo "== chroot-test: remote repository (aet update / search / install over HTTP)"
 export AET_REMOTE=http://127.0.0.1:18099
 aet update

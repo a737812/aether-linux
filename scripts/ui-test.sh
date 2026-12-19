@@ -69,6 +69,14 @@ echo "[ui-test] phone 480x854 launcher"
 run_desktop phone-launcher AURORA_W=480 AURORA_H=854 AURORA_MOBILE=1 \
   AURORA_DEMO_APP=/nonexistent AURORA_DEMO_LAUNCHER=1
 
+echo "[ui-test] phone 480x854 settings (display / appearance / update)"
+printf 'brightness=75\nwallpaper=sunset\naccent=0x5ee39a\nnav=gesture\n' > "$T/desktop.conf"
+run_desktop phone-settings AURORA_W=480 AURORA_H=854 AURORA_MOBILE=1 \
+  AETHER_DESKTOP_CONF="$T/desktop.conf" \
+  AURORA_DEMO_APP="$BIN/aurora-settings"
+grep -q "mode=phone" "$T/shots/phone-settings.log" || { echo "UI TEST FAILED: phone settings not rendered"; cat "$T/shots/phone-settings.log"; exit 1; }
+cp "$T/shots/phone-settings.png" "$OUT/screens/settings-phone.png" 2>/dev/null || true
+
 echo "[ui-test] desktop 1024x768 + Aether Store"
 run_desktop desktop-store AURORA_W=1024 AURORA_H=768 \
   AURORA_DEMO_APP="$BIN/aurora-store"

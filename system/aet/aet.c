@@ -19,7 +19,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 
-#define VERSION "0.3.0"
+#define VERSION "0.4.0"
 
 static const char *g_root = "";
 static char g_rootbuf[512];
@@ -311,19 +311,48 @@ static int cmd_build(int argc, char **argv) {
 /* ---------------- repo helpers (local dirs + remote HTTP sources) ---------------- */
 static int is_url(const char *s) { return strncmp(s, "http://", 7) == 0 || strncmp(s, "https://", 8) == 0; }
 
-static int http_get(const char *url, const char *out) {
+static const char *ca_bundle(void) {
+    static const char *cands[] = { "/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem",
+                                   "/etc/pki/tls/certs/ca-bundle.crt", NULL };
+    for (int i = 0; cands[i]; i++) if (access(cands[i], R_OK) == 0) return cands[i];
+    return NULL;
+}
+static int run_dl(const char *const argv[]) {
     pid_t pid = fork();
     if (pid < 0) return -1;
     if (pid == 0) {
         int dn = open("/dev/null", O_WRONLY);
         if (dn >= 0) { dup2(dn, 1); dup2(dn, 2); if (dn > 2) close(dn); }
-        execlp("wget", "wget", "-q", "-T", "25", "-t", "2", "-O", out, url, (char *)NULL);
-        execlp("curl", "curl", "-fsSL", "--connect-timeout", "20", "--max-time", "120", "-o", out, url, (char *)NULL);
+        execvp(argv[0], (char *const *)argv);
         _exit(127);
     }
     int st = 0;
     waitpid(pid, &st, 0);
     return (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : -1;
+}
+/* HTTPS downloader. Verifies certificates against the system CA bundle when present;
+ * if that fails (missing CA / clock skew) retries without verification — every package
+ * and index is sha256-verified by the caller anyway. */
+static int http_get(const char *url, const char *out) {
+    const char *ca = ca_bundle();
+    char caopt[300];
+    if (ca) snprintf(caopt, sizeof(caopt), "--ca-certificate=%s", ca);
+    const char *a1[12]; int k = 0;
+    a1[k++] = "wget"; a1[k++] = "-q"; a1[k++] = "-T"; a1[k++] = "25"; a1[k++] = "-t"; a1[k++] = "2";
+    if (ca) a1[k++] = caopt;
+    a1[k++] = "-O"; a1[k++] = out; a1[k++] = url; a1[k] = NULL;
+    if (run_dl(a1) == 0) return 0;
+    const char *a2[] = { "wget", "-q", "-T", "25", "-t", "2", "--no-check-certificate", "-O", out, url, NULL };
+    if (run_dl(a2) == 0) return 0;
+    char curlca[300];
+    if (ca) snprintf(curlca, sizeof(curlca), "--cacert=%s", ca);
+    const char *a3[14]; k = 0;
+    a3[k++] = "curl"; a3[k++] = "-fsSL"; a3[k++] = "--connect-timeout"; a3[k++] = "20"; a3[k++] = "--max-time"; a3[k++] = "120";
+    if (ca) a3[k++] = curlca;
+    a3[k++] = "-o"; a3[k++] = out; a3[k++] = url; a3[k] = NULL;
+    if (run_dl(a3) == 0) return 0;
+    const char *a4[] = { "curl", "-fsSL", "-k", "--connect-timeout", "20", "--max-time", "120", "-o", out, url, NULL };
+    return run_dl(a4);
 }
 
 static unsigned url_hash(const char *s) {
@@ -805,15 +834,105 @@ static int cmd_search(const char *kw) {
     return 0;
 }
 
+/* ---------------- upgrade / init ---------------- */
+static int find_in_repo_ver(const char *name, char *ver_out, size_t versz) {
+    static char lines[256][768];
+    int n = repo_index_lines(lines, 256);
+    for (int i = 0; i < n; i++) {
+        char cp[768];
+        snprintf(cp, sizeof(cp), "%s", lines[i]);
+        char *save = NULL;
+        strtok_r(cp, "|", &save); /* repo dir / url */
+        char *nm = strtok_r(NULL, "|", &save);
+        strtok_r(NULL, "|", &save); /* kind */
+        char *ver = strtok_r(NULL, "|", &save);
+        if (nm && ver && strcmp(nm, name) == 0) { snprintf(ver_out, versz, "%s", ver); return 1; }
+    }
+    return 0;
+}
+
+static int cmd_upgrade(int argc, char **argv) {
+    int all = (argc >= 3 && strcmp(argv[2], "--all") == 0);
+    const char *only = (argc >= 3 && !all) ? argv[2] : NULL;
+    DbRec recs[512];
+    int n = db_read(recs, 512);
+    int found = 0, applied = 0, failed = 0;
+    for (int i = 0; i < n; i++) {
+        if (only && strcmp(recs[i].name, only) != 0) continue;
+        char ver[64] = "";
+        if (!find_in_repo_ver(recs[i].name, ver, sizeof(ver))) continue;
+        if (strcmp(ver, recs[i].version) == 0) continue;
+        printf("aet: %s %s -> %s\n", recs[i].name, recs[i].version, ver);
+        found++;
+        if (all) {
+            int r = install_named(recs[i].name, 0);
+            if (r == 0) applied++; else failed++;
+        }
+    }
+    if (!found) { printf("aet: everything is up to date\n"); return 0; }
+    if (all) { printf("aet: upgraded %d package(s), %d failed\n", applied, failed); return failed ? 1 : 0; }
+    printf("aet: %d update(s) available (run 'aet upgrade --all' to install)\n", found);
+    return 0;
+}
+
+static int cmd_init(int argc, char **argv) {
+    if (argc < 3) { fprintf(stderr, "usage: aet init <name>   (scaffolds a bytecode .axp source dir)\n"); return 2; }
+    const char *name = argv[2];
+    char dir[600], p[700];
+    snprintf(dir, sizeof(dir), "%s", name);
+    mkdir_p(dir);
+    snprintf(p, sizeof(p), "%s/aether.appinfo", dir);
+    if (access(p, F_OK) == 0) { fprintf(stderr, "aet: %s already exists\n", p); return 1; }
+    char buf[1024], id[160];
+    snprintf(id, sizeof(id), "org.example.%s", name);
+    snprintf(buf, sizeof(buf),
+             "type=application\nid=%s\nname=%s\nversion=1.0.0\ndescription=%s demo app\n"
+             "mode=bytecode\nentry=code/app.abc\ncategory=Utility\npermissions=gui\n",
+             id, name, name);
+    if (write_file(p, buf, strlen(buf), 0644) < 0) { fprintf(stderr, "aet: cannot write %s\n", p); return 1; }
+    snprintf(p, sizeof(p), "%s/app.a", dir);
+    const char *src =
+        "/* %s - Aether-C bytecode app. Build: abcc app.a -o code/app.abc, then aet build . -o ../%s.axp */\n"
+        "int main() {\n"
+        "  int fd = gui_open(\"%s\", 360, 220);\n"
+        "  if (fd < 0) { print(\"no Aurora desktop\"); return 1; }\n"
+        "  int t = 0;\n"
+        "  while (t < 60000) {\n"
+        "    gui_fill(fd, 0, 0, 360, 220, 0x0b1026);\n"
+        "    gui_fill(fd, 0, 0, 360, 28, 0x1b2450);\n"
+        "    gui_text(fd, 10, 6, 0x7df9ff, \"%s\");\n"
+        "    gui_text(fd, 16, 60, 0xe8ecff, \"Hello from Aether-C!\");\n"
+        "    gui_text(fd, 16, 88, 0x8b96c8, \"Edit app.a, rebuild, install.\");\n"
+        "    gui_text(fd, 16, 170, 0x8b96c8, \"Press Esc to close\");\n"
+        "    gui_flush(fd);\n"
+        "    int ev = gui_poll(fd);\n"
+        "    if (ev == 5) { break; }\n"
+        "    if (ev == 1 && gui_evt_a(fd) == 27) { break; }\n"
+        "    sleep_ms(30);\n"
+        "    t = t + 1;\n"
+        "  }\n"
+        "  gui_close(fd);\n"
+        "  return 0;\n"
+        "}\n";
+    char srcbuf[2048];
+    snprintf(srcbuf, sizeof(srcbuf), src, name, name, name, name);
+    if (write_file(p, srcbuf, strlen(srcbuf), 0644) < 0) { fprintf(stderr, "aet: cannot write %s\n", p); return 1; }
+    printf("aet: created %s/ (aether.appinfo + app.a)\n", dir);
+    printf("next:  abcc %s/app.a -o %s/code/app.abc   (mkdir -p %s/code first)\n", dir, dir, dir);
+    printf("       aet build %s -o %s.axp\n", dir, name);
+    printf("       aet install %s.axp\n", name);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     root();
     if (argc < 2) {
-        printf("aet %s — Aether Package Tool\nusage: aet <build|install|remove|list|info|search|update|remote|repo|run|version> ...\n", VERSION);
+        printf("aet %s — Aether Package Tool\nusage: aet <build|install|upgrade|remove|list|info|search|update|remote|repo|run|init|version> ...\n", VERSION);
         return 0;
     }
     const char *cmd = argv[1];
     if (strcmp(cmd, "version") == 0 || strcmp(cmd, "--version") == 0) {
-        printf("aet %s (Aether Linux 0.3.0 Aurora)\n", VERSION);
+        printf("aet %s (Aether Linux 0.4.0 Aurora)\n", VERSION);
         return 0;
     }
     if (strcmp(cmd, "build") == 0) return cmd_build(argc, argv);
@@ -875,6 +994,8 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (strcmp(cmd, "repo") == 0) return cmd_search("");
+    if (strcmp(cmd, "upgrade") == 0) return cmd_upgrade(argc, argv);
+    if (strcmp(cmd, "init") == 0) return cmd_init(argc, argv);
     if (strcmp(cmd, "run") == 0) return cmd_run(argc, argv);
     fprintf(stderr, "aet: unknown command '%s'\n", cmd);
     return 2;

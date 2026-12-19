@@ -34,7 +34,7 @@ for b in aetherctl aet avm aot abcc abcasm aurora-desktop aurora-term aurora-fil
   install -m 0755 "$OUT/bin/$b" "$ROOTFS/system/bin/$b"
   ln -sf "/system/bin/$b" "$ROOTFS/usr/bin/$b"
 done
-echo "Aether Linux 0.3.0" > "$ROOTFS/system/VERSION"
+echo "Aether Linux 0.4.0" > "$ROOTFS/system/VERSION"
 ( cd "$ROOTFS/system/bin" && sha256sum * > "$ROOTFS/system/manifest.sha256" )
 ln -sf /sbin/aetherd "$ROOTFS/sbin/init"
 
@@ -82,6 +82,17 @@ if [ -x /usr/bin/wget ]; then
   done
   echo "[rootfs] wget installed with $(ldd /usr/bin/wget 2>/dev/null | wc -l) lib deps"
 fi
+# CA certificates: HTTPS remote repositories (wget/curl) verify TLS against this bundle.
+mkdir -p "$ROOTFS/etc/ssl/certs"
+for ca in /etc/ssl/certs/ca-certificates.crt /etc/ssl/cert.pem /etc/pki/tls/certs/ca-bundle.crt; do
+  if [ -s "$ca" ]; then
+    cp -L "$ca" "$ROOTFS/etc/ssl/certs/ca-certificates.crt"
+    cp -L "$ca" "$ROOTFS/etc/ssl/cert.pem"
+    echo "[rootfs] CA bundle installed from $ca ($(stat -c%s "$ca") bytes)"
+    break
+  fi
+done
+[ -s "$ROOTFS/etc/ssl/certs/ca-certificates.crt" ] || echo "[rootfs] WARNING: no CA bundle found on host"
 chmod 0755 "$ROOTFS/etc/aether/net-start.sh" "$ROOTFS/etc/aether/udhcpc.script" 2>/dev/null || true
 
 # preinstall example packages (triggers install-time AOT for bytecode apps)

@@ -290,7 +290,7 @@ static void write_motd(void) {
     int desktop = (strcmp(g_runlevel, "desktop") == 0);
     char buf[640];
     snprintf(buf, sizeof(buf),
-        "\n  AETHER LINUX 0.3.0 \"Aurora\"\n  ----------------------------\n"
+        "\n  AETHER LINUX 0.4.0 \"Boreal\"\n  ----------------------------\n"
         "  %s\n"
         "  aetherctl status      init control\n"
         "  aet list              installed packages\n"
@@ -490,7 +490,7 @@ static void reap_children(void) {
 
 int main(int argc, char **argv) {
     if (argc > 1 && (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0)) {
-        printf("aetherd 0.3.0 (Aether Linux init)\n");
+        printf("aetherd 0.4.0 (Aether Linux init)\n");
         return 0;
     }
     int is_pid1 = (getpid() == 1);
@@ -512,7 +512,7 @@ int main(int argc, char **argv) {
             _exit(0);
         }
         waitpid(-1, NULL, 0);
-        logmsg("aetherd: Aether Linux 0.3.0 'Aurora' booting (kernel init)");
+        logmsg("aetherd: Aether Linux 0.4.0 'Boreal' booting (kernel init)");
     }
     if (is_pid1) { setup_persist(); setup_system_ro(); start_network(); }
 

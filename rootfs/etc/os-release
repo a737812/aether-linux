@@ -1,9 +1,9 @@
 NAME="Aether Linux"
 ID=aether
-VERSION_ID="0.3.0"
-VERSION="0.3.0 (Aurora)"
-VERSION_CODENAME=aurora
-PRETTY_NAME="Aether Linux 0.3.0 (Aurora)"
+VERSION_ID="0.4.0"
+VERSION="0.4.0 (Boreal)"
+VERSION_CODENAME=boreal
+PRETTY_NAME="Aether Linux 0.4.0 (Boreal)"
 HOME_URL="https://github.com/a737812/aether-linux"
 SUPPORT_URL="https://github.com/a737812/aether-linux/issues"
 BUG_REPORT_URL="https://github.com/a737812/aether-linux/issues"

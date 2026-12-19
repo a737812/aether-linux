@@ -1,6 +1,6 @@
 # Aether Linux 路线图
 
-## 0.1.0 "Aurora"（当前）
+## 0.1.0 "Aurora"
 
 - [x] Linux 6.6 LTS x86_64 内核（Aether 配置片段）
 - [x] aetherd（PID 1）+ aetherctl
@@ -11,14 +11,14 @@
 - [x] 示例包：hello/fib/calculator(bytecode) + 命令行工具(software)
 - [x] GitHub Actions 全量构建 + QEMU 冒烟测试 + 截图 + Release
 
-## 0.2.0 "Aurora"（当前）
+## 0.2.0 "Aurora"
 
 - [x] 持久化：挂载的 virtio/sata 盘首次自动 mkfs.ext2 并绑定 `/etc/aether /var/lib/aet /var/cache/aet /home`（无盘则 live）
 - [x] 网络：virtio-net/e1000 驱动 + udhcpc DHCP 自动配置
 - [x] 远程软件源：`aet update/remote/search/install <name|url>`，多源回退 + index sha256 校验
 - [x] 官方源 `aether-linux-repo` + 极客仓库 `aether-linux-community`（PR + Actions 审核构建，Gitee 镜像）
 
-## 0.3.0 "Aurora"（当前）
+## 0.3.0 "Aurora"
 
 - [x] **Aether Store**（`aurora-store` 重写）：顶部 Official / Community 两个标签页；列表卡片 + 一键安装（异步 `aet install`，不卡界面）；社区页醒目恶意软件警告条；`R` 刷新仓库；触屏点击 / 拖动滚动
 - [x] **手机版（Phone edition）**：顶部状态栏 + 底部三大金刚键导航栏 + 全面屏手势（边缘内滑返回、底部上滑主页、上滑停顿最近任务）；全屏窗口 + Recents 卡片；480×854 竖屏自适应启动器（4 列网格）；`aether.mobile=1` 或 GRUB Phone 菜单项启用
@@ -29,23 +29,33 @@
 - [x] 修复：`aetherctl status` 字面量 `\n`、motd 按 runlevel 生成、`services.conf` 启用 syslog 服务并由 aetherd 监管重启、`os-release` 去掉非标准 `ID_LIKE`、应用安装后启动器自动刷新
 - [ ] **SELinux**：评估后默认不启用 —— 仍是单用户 root、initramfs 启动、无 libselinux/策略工具链，开启成本远高于收益；目前用「只读 /system + aet 只写用户区 + 权限最小化」达成同等隔离。等引入多用户/服务账户或应用权限沙箱时再启用（内核已可随时加 `CONFIG_SECURITY_SELINUX`）。
 
-## 0.3 后续（Boreal）
+## 0.4.0 "Boreal"（当前）
 
-- [ ] 根盘 + overlay 全盘持久化（当前为关键目录绑定）
+- [x] 修复 HTTPS 远程源：镜像内置 CA 根证书（`/etc/ssl/certs/ca-certificates.crt`、`/etc/ssl/cert.pem`），`aet` 的 wget/curl 调用带 `--ca-certificate`/`--cacert` 并在校验失败时安全兜底重试（包内容仍强制 sha256）
+- [x] 设置中心重写（`aurora-settings`）：Display 亮度滑块/预设（软件调光，写 `brightness=`）、Appearance 6 套壁纸（Aurora / Deep Space / Sunset / Violet Nebula / Monochrome / Solid Midnight）与 6 种强调色、Navigation 导航方式（both / buttons / gesture / off）、System Update 一键检查更新 + 一键安装全部更新 + 输出日志、About
+- [x] 桌面热生效：`aurora-desktop` 每 0.7s 重读 `/etc/aether/desktop.conf`，亮度在 present 阶段按 LUT 缩放、壁纸/强调色即时重绘
+- [x] 包管理：`aet upgrade [name|--all]` 升级已安装包；`aet init <name>` 生成 `.axp` 字节码应用脚手架（实测 abcc → aet build 通过）
+- [x] 截图快捷键：`F12` / `SysRq` → `/home/aether/Pictures/screenshot-YYYYMMDD-HHMMSS.bmp`
+- [x] Android 应用、arm64 构建、Aether Store、手机版等随 0.4.0 一并发版
+
+## 0.5 规划（未完成，按优先级）
+
+- [ ] 根盘 + overlay 全盘持久化（当前仍为关键目录绑定）
 - [ ] `aurora-login` 登录管理器与多用户切换
-- [ ] 中文字体（子集化点阵/矢量）与中文界面
 - [ ] 包签名 ed25519 + 仓库签名校验
 - [ ] `aurora-desktop` DRM/KMS 后端（去掉 fbdev 依赖）
-- [ ] 通知中心、音量/亮度面板、截图快捷键
-- [ ] Android 应用执行真实 `.axp/.asp`（嵌入 avm 或 WebAssembly 版运行时）
+- [ ] 通知中心、音量面板、快速设置（当前亮度在设置内调）
+- [ ] 中文字体与中文界面（与「全英文点阵」偏好冲突，待确认后再做）
+- [ ] Android 应用执行真实 `.axp/.asp`
 
 ## 0.4 "Cascade"
 
 - [ ] AetherRT JIT（avm 内嵌执行编译）
 - [ ] Java 字节码 / WebAssembly 转译到 `.abc` 的兼容层
+- [x] 图形基础：`gui_open/fill/text/flush/poll/evt_a/evt_b`（0.1 起）
 - [ ] 图形工具包（按钮/输入框/列表控件库，供 .axp 使用）
 - [ ] 音频子系统与媒体播放器 .axp
-- [ ] 开发者中心：SDK、示例包模板、`aet init`
+- [x] 开发者中心（基础）：`aet init <name>` 模板脚手架（0.4.0）
 - [ ] SELinux / 应用沙箱（多用户落地后再评估）
 
 ## 长期

@@ -66,18 +66,19 @@ jobs:
         run: bash scripts/ui-test.sh
 
       - name: QEMU smoke test (boot to Aurora Desktop + phone mode)
-        run: bash scripts/smoke-test.sh out/aether-linux-0.3.0-x86_64.iso
+        run: bash scripts/smoke-test.sh out/aether-linux-0.4.0-x86_64.iso
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: aether-linux-0.3.0-x86_64
+          name: aether-linux-0.4.0-x86_64
           path: |
-            out/aether-linux-0.3.0-x86_64.iso
+            out/aether-linux-0.4.0-x86_64.iso
             out/initrd.cpio.gz
             out/screens/desktop.png
             out/screens/mobile.png
             out/screens/store-phone.png
+            out/screens/settings-phone.png
             out/serial.log
             out/serial-boot2.log
             out/serial-phone.log
@@ -94,14 +95,15 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --title "Aether Linux ${TAG}" \
-              --notes "Aether Linux 0.3.0 \"Aurora\" — own init (aetherd), package manager (aet) with .asp/.axp + tagged official/community remote sources, ART-like runtime (AetherRT .abc/.oat), Aurora Desktop. New in 0.3.0: Aether Store (Official / Community tabs, one-tap install, community malware warning), Phone edition (status bar + 3-button navigation bar + full-screen gesture navigation), read-only /system area for preinstalled apps and core components, aarch64 multi-architecture build, Android app (phone / desktop shell), fixes for aetherctl status, per-runlevel motd and real supervised services."
+              --notes "Aether Linux 0.4.0 \"Boreal\" — own init (aetherd), package manager (aet) with .asp/.axp + official/community remote sources, ART-like runtime (AetherRT .abc/.oat), Aurora Desktop. New in 0.4.0: HTTPS remote repositories fixed (CA certificates shipped + verified download with fallback), redesigned Settings (software brightness slider, 6 wallpapers, 6 accent colours, navigation mode, one-tap system update with log), aet upgrade / aet init developer scaffold, F12 or SysRq screenshot to BMP in ~/Pictures, version 0.4.0 \"Boreal\". Carried over from 0.3.0: Aether Store (Official / Community, one-tap install, malware warning), Phone edition (3-button + gesture navigation), read-only /system, aarch64 build, Android app."
           fi
           # other workflows (android / arm64) may have created the release first — always upload
           gh release upload "$TAG" --clobber \
-            out/aether-linux-0.3.0-x86_64.iso \
+            out/aether-linux-0.4.0-x86_64.iso \
             out/screens/desktop.png \
             out/screens/mobile.png \
             out/screens/store-phone.png \
+            out/screens/settings-phone.png \
             out/serial.log \
             out/serial-boot2.log \
             out/serial-phone.log \
