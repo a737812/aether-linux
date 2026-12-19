@@ -611,7 +611,7 @@ smoke_test() {
     args+=(-netdev user,id=n0 -device virtio-net-pci,netdev=n0)
   fi
   log "launching: $QEMU ${args[*]:0:8} ..."
-  "$QEMU" "${args[@]}" >/dev/null 2>&1 &
+  "$QEMU" "${args[@]}" >"$OUT/qemu-smoke.err" 2>&1 &
   QEMU_PID=$!
 
   local i ok=0
@@ -632,6 +632,7 @@ smoke_test() {
       echo "----- serial log (tail) -----"
       tail -n 80 "$logf" 2>/dev/null || echo "(no serial output at all — check console=/PL011 config)"
       echo "-----------------------------"
+      if [ -s "$OUT/qemu-smoke.err" ]; then echo "qemu stderr:"; cat "$OUT/qemu-smoke.err"; fi
       if [ -f "$logf" ]; then
         echo "diagnostics:"
         grep -aE "Kernel panic|Failed to execute|No such file|cannot open /dev/fb0|Unable to mount|VFS:|aetherd:|aurora-desktop:" "$logf" | tail -n 20 || true
