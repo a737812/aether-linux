@@ -17,7 +17,7 @@
 #   FORCE=1 rebuild even if outputs exist   SMOKE_TIMEOUT=180
 #   SMOKE_NIC=1 attach a virtio-net-pci NIC   SMOKE_SCREENSHOT=1 best effort
 #   PREINSTALL=1 install the example .asp/.axp into the rootfs (via host aet)
-#   QEMU=qemu-system-aarch64   AETHER_VERSION=0.2.0
+#   QEMU=qemu-system-aarch64   AETHER_VERSION=0.3.0
 #
 # Host packages expected (see .github/workflows/arm64.yml):
 #   build-essential bison flex bc libssl-dev libelf-dev libncurses-dev cpio
@@ -41,7 +41,7 @@ SMOKE_NIC="${SMOKE_NIC:-1}"
 SMOKE_SCREENSHOT="${SMOKE_SCREENSHOT:-1}"
 PREINSTALL="${PREINSTALL:-1}"
 QEMU="${QEMU:-qemu-system-aarch64}"
-AETHER_VERSION="${AETHER_VERSION:-0.2.0}"
+AETHER_VERSION="${AETHER_VERSION:-0.3.0}"
 KFRAG="${KFRAG:-$ROOT/scripts/aether-arm64.config}"
 
 SYSROOT="${SYSROOT:-/usr/aarch64-linux-gnu}"
@@ -580,7 +580,7 @@ usr/share/aether/common,usr/share/aether/repo,usr/share/aether/apps,usr/share/ap
   fi
   gzip -t "$OUT/initrd.cpio.gz" || die "initrd.cpio.gz failed gzip integrity check"
   # a silent cpio failure would otherwise produce a valid but empty archive
-  if ! { gzip -dc "$OUT/initrd.cpio.gz" | cpio -it 2>/dev/null | grep -qx './sbin/init'; }; then
+  if ! { gzip -dc "$OUT/initrd.cpio.gz" | cpio -it 2>/dev/null | grep -qxE '(\./)?sbin/init'; }; then
     die "initrd.cpio.gz does not contain ./sbin/init — the archive is empty or truncated"
   fi
   ls -la "$OUT/initrd.cpio.gz"
