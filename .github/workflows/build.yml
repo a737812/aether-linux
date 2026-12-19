@@ -90,7 +90,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" \
+          TAG="${GITHUB_REF_NAME}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "Aether Linux ${TAG}" \
+              --notes "Aether Linux 0.3.0 \"Aurora\" — own init (aetherd), package manager (aet) with .asp/.axp + tagged official/community remote sources, ART-like runtime (AetherRT .abc/.oat), Aurora Desktop. New in 0.3.0: Aether Store (Official / Community tabs, one-tap install, community malware warning), Phone edition (status bar + 3-button navigation bar + full-screen gesture navigation), read-only /system area for preinstalled apps and core components, aarch64 multi-architecture build, Android app (phone / desktop shell), fixes for aetherctl status, per-runlevel motd and real supervised services."
+          fi
+          # other workflows (android / arm64) may have created the release first — always upload
+          gh release upload "$TAG" --clobber \
             out/aether-linux-0.3.0-x86_64.iso \
             out/screens/desktop.png \
             out/screens/mobile.png \
@@ -98,6 +105,4 @@ jobs:
             out/serial.log \
             out/serial-boot2.log \
             out/serial-phone.log \
-            out/repo/hello.axp out/repo/fib.axp out/repo/native-hello.axp out/repo/aether-welcome.asp \
-            --title "Aether Linux ${GITHUB_REF_NAME}" \
-            --notes "Aether Linux 0.3.0 \"Aurora\" — own init (aetherd), package manager (aet) with .asp/.axp + tagged official/community remote sources, ART-like runtime (AetherRT .abc/.oat), Aurora Desktop. New in 0.3.0: Aether Store (Official / Community tabs, one-tap install, community malware warning), Phone edition (status bar + 3-button navigation bar + full-screen gesture navigation), read-only /system area for preinstalled apps and core components, aarch64 multi-architecture build, Android app (phone / desktop shell), fixes for aetherctl status, per-runlevel motd and real supervised services."
+            out/repo/hello.axp out/repo/fib.axp out/repo/native-hello.axp out/repo/aether-welcome.asp
