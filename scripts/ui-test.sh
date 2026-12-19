@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${OUT:-$ROOT/out}"
 BIN="$OUT/bin"
 T="$OUT/uitest"
-rm -rf "$T"; mkdir -p "$T/state/remote" "$T/shots"
+rm -rf "$T"; mkdir -p "$T/state/remote" "$T/shots" "$OUT/screens"
 
 python3 - "$ROOT" "$OUT" "$T" <<'PY'
 import os, sys
