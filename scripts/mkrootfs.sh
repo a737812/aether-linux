@@ -30,11 +30,30 @@ install -m 0755 "$OUT/bin/aetherd" "$ROOTFS/sbin/aetherd"
 # System area: preinstalled system apps + core components live in /system (mounted read-only
 # by aetherd). /usr/bin only holds symlinks so packages installed by aet can never modify them.
 for b in aetherctl aet avm aot abcc abcasm aurora-desktop aurora-term aurora-files \
-         aurora-store aurora-settings aurora-edit aurora-calc aurora-about; do
+         aurora-store aurora-settings aurora-edit aurora-calc aurora-about \
+         aurora-installer aurora-bl; do
   install -m 0755 "$OUT/bin/$b" "$ROOTFS/system/bin/$b"
   ln -sf "/system/bin/$b" "$ROOTFS/usr/bin/$b"
 done
-echo "Aether Linux 0.7.0" > "$ROOTFS/system/VERSION"
+# hidden system app: Package Installer + Bootloader unlock app
+cat > "$ROOTFS/usr/share/applications/aurora-installer.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Package Installer
+Comment=Install .axp / .asp packages (hidden system app, opened via "Open with")
+Exec=/usr/bin/aurora-installer
+NoDisplay=true
+Categories=System;
+EOF
+cat > "$ROOTFS/usr/share/applications/aurora-bl.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Bootloader
+Comment=Bootloader lock status and official unlock (keeps data)
+Exec=/usr/bin/aurora-bl
+Categories=System;
+EOF
+echo "Aether Linux 0.8.0" > "$ROOTFS/system/VERSION"
 ( cd "$ROOTFS/system/bin" && sha256sum * > "$ROOTFS/system/manifest.sha256" )
 ln -sf /sbin/aetherd "$ROOTFS/sbin/init"
 

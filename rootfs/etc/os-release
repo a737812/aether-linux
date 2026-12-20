@@ -1,9 +1,9 @@
 NAME="Aether Linux"
 ID=aether
-VERSION_ID="0.7.0"
-VERSION="0.7.0 (Ember)"
-VERSION_CODENAME=ember
-PRETTY_NAME="Aether Linux 0.7.0 (Ember)"
+VERSION_ID="0.8.0"
+VERSION="0.8.0 (Forge)"
+VERSION_CODENAME=forge
+PRETTY_NAME="Aether Linux 0.8.0 (Forge)"
 HOME_URL="https://github.com/a737812/aether-linux"
 SUPPORT_URL="https://github.com/a737812/aether-linux/issues"
 BUG_REPORT_URL="https://github.com/a737812/aether-linux/issues"

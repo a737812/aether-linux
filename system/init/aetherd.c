@@ -181,6 +181,58 @@ static void setup_persist(void) {
     sync();
 }
 
+static void trim(char *s);
+
+/* ---------------- bootloader lock ----------------
+ * Default LOCKED. The state file carries a checksum: official unlock via
+ * aetherctl keeps all data; a tampered / third-party-modified state file is
+ * treated as an illicit unlock -> user data is wiped and state resets to LOCKED. */
+#define BL_PATH "/etc/aether/bootloader.conf"
+static unsigned bl_checksum(const char *state) {
+    unsigned h = 2166136261u;
+    const char *salt = "aether-bl-v1-golden-key";
+    while (*salt) { h ^= (unsigned char)*salt++; h *= 16777619u; }
+    while (*state) { h ^= (unsigned char)*state++; h *= 16777619u; }
+    return h;
+}
+static char g_bl_state[16] = "locked";
+static void bl_write(const char *state) {
+    char buf[128];
+    int n = snprintf(buf, sizeof(buf), "state=%s\ncheck=%08x\n", state, bl_checksum(state));
+    int f = open(BL_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (f >= 0) { ssize_t r = write(f, buf, (size_t)n); (void)r; close(f); }
+    snprintf(g_bl_state, sizeof(g_bl_state), "%s", state);
+}
+static void bl_init(void) {
+    FILE *f = fopen(BL_PATH, "r");
+    if (!f) { bl_write("locked"); logmsg("bootloader: LOCKED (first boot)"); return; }
+    char line[128], state[16] = "", check[32] = "";
+    while (fgets(line, sizeof(line), f)) {
+        trim(line);
+        if (strncmp(line, "state=", 6) == 0) snprintf(state, sizeof(state), "%s", line + 6);
+        else if (strncmp(line, "check=", 6) == 0) snprintf(check, sizeof(check), "%s", line + 6);
+    }
+    fclose(f);
+    char want[16];
+    snprintf(want, sizeof(want), "%08x", bl_checksum(state));
+    if (!state[0] || strcmp(check, want) != 0 || (strcmp(state, "locked") && strcmp(state, "unlocked"))) {
+        logmsg("bootloader: TAMPER DETECTED — third-party unlock state is invalid; wiping user data");
+        run_sh("rm -rf /data/home/* /data/var/lib/aet/* /data/var/cache/aet/* 2>/dev/null");
+        bl_write("locked");
+        sync();
+        logmsg("bootloader: data wiped, state reset to LOCKED");
+        return;
+    }
+    snprintf(g_bl_state, sizeof(g_bl_state), "%s", state);
+    logmsg("bootloader: %s", strcmp(state, "unlocked") == 0 ? "UNLOCKED" : "LOCKED");
+}
+static void setup_home_perms(void) {
+    mkdir_p("/home/aether", 0755);
+    chown("/home/aether", 2000, 2000);
+    mkdir_p("/home/aether/.apps", 0755);
+    chown("/home/aether/.apps", 2000, 2000);
+}
+
 static void start_network(void) {
     if (access("/etc/aether/net-start.sh", X_OK) != 0) {
         logmsg("aetherd: no network script");
@@ -316,7 +368,7 @@ static void write_motd(void) {
     int desktop = (strcmp(g_runlevel, "desktop") == 0);
     char buf[640];
     snprintf(buf, sizeof(buf),
-        "\n  AETHER LINUX 0.7.0 \"Ember\"\n  ----------------------------\n"
+        "\n  AETHER LINUX 0.8.0 \"Forge\"\n  ----------------------------\n"
         "  %s\n"
         "  aetherctl status      init control\n"
         "  aet list              installed packages\n"
@@ -435,6 +487,16 @@ static void handle_client(int fd) {
             found = 1;
         }
         if (!found) snprintf(out, sizeof(out), "error: no such service '%s'\n", nm);
+    } else if (strcmp(buf, "bl-status") == 0) {
+        snprintf(out, sizeof(out), "%s\n", g_bl_state);
+    } else if (strcmp(buf, "unlock-bootloader") == 0) {
+        bl_write("unlocked");
+        logmsg("bootloader: officially unlocked by user (data preserved)");
+        snprintf(out, sizeof(out), "ok bootloader=unlocked (data preserved)\n");
+    } else if (strcmp(buf, "relock-bootloader") == 0) {
+        bl_write("locked");
+        logmsg("bootloader: re-locked by user");
+        snprintf(out, sizeof(out), "ok bootloader=locked\n");
     } else if (strncmp(buf, "runlevel ", 9) == 0) {
         set_runlevel(buf + 9);
         snprintf(out, sizeof(out), "ok runlevel=%s\n", g_runlevel);
@@ -516,7 +578,7 @@ static void reap_children(void) {
 
 int main(int argc, char **argv) {
     if (argc > 1 && (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0)) {
-        printf("aetherd 0.7.0 (Aether Linux init)\n");
+        printf("aetherd 0.8.0 (Aether Linux init)\n");
         return 0;
     }
     int is_pid1 = (getpid() == 1);
@@ -538,9 +600,9 @@ int main(int argc, char **argv) {
             _exit(0);
         }
         waitpid(-1, NULL, 0);
-        logmsg("aetherd: Aether Linux 0.7.0 'Ember' booting (kernel init)");
+        logmsg("aetherd: Aether Linux 0.8.0 'Forge' booting (kernel init)");
     }
-    if (is_pid1) { setup_persist(); setup_system_ro(); start_network(); }
+    if (is_pid1) { setup_persist(); setup_system_ro(); setup_home_perms(); bl_init(); start_network(); }
 
     detect_runlevel();
     logmsg("aetherd: runlevel=%s", g_runlevel);

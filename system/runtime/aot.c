@@ -10,11 +10,11 @@
 #include <sys/wait.h>
 #include <sys/stat.h>
 
-static const unsigned char native_argc[32] = {
+static const unsigned char native_argc[34] = {
     1, 1, 1, 1, 2, 2, 0, 1, 0, 0,
     1, 1, 2, 0, 1, 1, 1, 3, 3, 1,
     6, 5, 1, 1, 1, 1, 1, 1, 6, 1,
-    6, 4
+    6, 4, 1, 1
 };
 
 static int32_t rd_i32(const uint8_t *c) {
@@ -109,7 +109,7 @@ static int gen_func(FILE *o, AbcProgram *p, uint32_t fi) {
         case OP_CALLN: {
             if (pc + 4 > n) { fprintf(stderr, "aot: truncated calln\n"); return -1; }
             uint32_t ni = rd_u32(c + pc); pc += 4;
-            if (ni >= 32) { fprintf(stderr, "aot: bad native index\n"); return -1; }
+            if (ni >= 34) { fprintf(stderr, "aot: bad native index\n"); return -1; }
             int ac = native_argc[ni];
             fprintf(o, "  { i64 _r = aetrt_native(%u, &st[sp - %d], %d); sp -= %d; st[sp++] = _r; }\n", ni, ac, ac, ac);
             break;

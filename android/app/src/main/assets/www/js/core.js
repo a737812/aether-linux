@@ -8,7 +8,7 @@
 
   var AT = root.AT = root.AT || {};
 
-  AT.VERSION = '0.7.0';
+  AT.VERSION = '0.8.0';
   AT.CODENAME = 'Boreal';
   AT.BUILD = 3;
 

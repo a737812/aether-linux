@@ -288,6 +288,33 @@ int64_t aetrt_native(int idx, const int64_t *a, int argc) {
         }
         return 0;
     }
+    case NAT_PERM_REQ: {
+        /* send AGP_PERM_REQ with the permission name on the first open window */
+        const char *perm = (const char *)(intptr_t)a[0];
+        int i;
+        int32_t z[6] = { 0, 0, 0, 0, 0, 0 };
+        if (!perm) perm = "";
+        for (i = 0; i < RT_MAX_GUI; i++) {
+            if (g_gui[i].used) {
+                agp_send_raw(g_gui[i].fd, AGP_PERM_REQ, z, perm, (uint32_t)strlen(perm));
+                return 1;
+            }
+        }
+        return 0;
+    }
+    case NAT_OPEN_FILE: {
+        const char *path = (const char *)(intptr_t)a[0];
+        int i;
+        int32_t z[6] = { 0, 0, 0, 0, 0, 0 };
+        if (!path) path = "";
+        for (i = 0; i < RT_MAX_GUI; i++) {
+            if (g_gui[i].used) {
+                agp_send_raw(g_gui[i].fd, AGP_OPEN_FILE, z, path, (uint32_t)strlen(path));
+                return 1;
+            }
+        }
+        return 0;
+    }
     case NAT_EXEC_CMD: {
         const char *cmd = (const char *)(intptr_t)a[0];
         if (!cmd) return -1;

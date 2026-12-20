@@ -61,7 +61,7 @@ typedef struct {
     int created;
 } Win;
 
-typedef struct { char name[40]; char exec[200]; } App;
+typedef struct { char name[40]; char exec[200]; char pkg[64]; } App;
 
 static int SW = 1024, SH = 768;
 static unsigned int *screen = NULL;
@@ -118,6 +118,31 @@ static void draw_toast(unsigned int *s);
 static void load_desktop_conf(void);
 static void apply_nav_conf(void);
 static void take_screenshot(void);
+/* sandbox + permissions + install/open-with overlays */
+static void launch_raw(const char *exec, const char *pkg);
+static int perm_granted(const char *pkg, const char *perm);
+static void launch_app(const char *exec);
+static void launch_app_checked(const char *name, const char *exec, const char *pkg);
+static void draw_perm_prompt(unsigned int *s);
+static void draw_menu(unsigned int *s);
+static void draw_appinfo(unsigned int *s);
+static void draw_openwith(unsigned int *s);
+static int appinfo_click(int x, int y);
+static int menu_click(int x, int y);
+static int perm_prompt_click(int x, int y);
+static int openwith_click(int x, int y);
+static void openwith_show(Win *t, const char *path);
+static void perm_request_show(const char *appname, const char *exec, const char *pkg, const char *missing);
+static int pp_open = 0, menu_open = 0, ai_open = 0, ow_open = 0;
+static int menu_idx = -1, ai_idx = -1;
+static char pp_app[48], pp_pkg[64], pp_exec[200], pp_missing[168];
+static char pp_list[8][24]; static int pp_n = 0;
+static char ai_perms[8][24]; static int ai_granted[8]; static int ai_nperm = 0;
+static char ow_path[256]; static int ow_kind = 0; /* 0 = package installer */
+/* long-press tracking in the launcher */
+static int lp_armed = 0, lp_idx = -1, lp_moved = 0;
+static int lp_x0 = 0, lp_y0 = 0; static long long lp_t0 = 0;
+
 static void desk_conf_set(const char *key, const char *val) {
     const char *p = getenv("AETHER_DESKTOP_CONF");
     if (!p || !*p) p = "/etc/aether/desktop.conf";
@@ -394,6 +419,18 @@ static void process_msg(Win *t, int idx, agp_msg *m, const unsigned char *payloa
     case AGP_CLOSE:
         win_destroy(idx);
         break;
+    case AGP_PERM_REQ: {
+        int tl = (int)m->len; if (tl > 60) tl = 60;
+        char perm[64]; memcpy(perm, payload, (size_t)tl); perm[tl] = 0;
+        if (perm[0] && !perm_granted("*", perm)) perm_request_show(t->title, "", "*", perm);
+        break;
+    }
+    case AGP_OPEN_FILE: {
+        int tl = (int)m->len; if (tl > 250) tl = 250;
+        char fp[256]; memcpy(fp, payload, (size_t)tl); fp[tl] = 0;
+        if (fp[0]) openwith_show(t, fp);
+        break;
+    }
     default: break;
     }
 }
@@ -429,21 +466,22 @@ static void client_readable(int idx) {
 }
 
 /* ---------------- apps ---------------- */
-static void add_app(const char *name, const char *exec) {
+static void add_app(const char *name, const char *exec, const char *pkg) {
     if (napps >= MAX_APPS) return;
     for (int i = 0; i < napps; i++) if (strcmp(apps[i].exec, exec) == 0) return;
     snprintf(apps[napps].name, sizeof(apps[napps].name), "%s", name);
     snprintf(apps[napps].exec, sizeof(apps[napps].exec), "%s", exec);
+    snprintf(apps[napps].pkg, sizeof(apps[napps].pkg), "%s", pkg ? pkg : "");
     napps++;
 }
 static void load_apps(void) {
-    add_app("Terminal", "/usr/bin/aurora-term");
-    add_app("Files", "/usr/bin/aurora-files");
-    add_app("Store", "/usr/bin/aurora-store");
-    add_app("Editor", "/usr/bin/aurora-edit");
-    add_app("Calculator", "/usr/bin/aurora-calc");
-    add_app("Settings", "/usr/bin/aurora-settings");
-    add_app("About", "/usr/bin/aurora-about");
+    add_app("Terminal", "/usr/bin/aurora-term", "");
+    add_app("Files", "/usr/bin/aurora-files", "");
+    add_app("Store", "/usr/bin/aurora-store", "");
+    add_app("Editor", "/usr/bin/aurora-edit", "");
+    add_app("Calculator", "/usr/bin/aurora-calc", "");
+    add_app("Settings", "/usr/bin/aurora-settings", "");
+    add_app("About", "/usr/bin/aurora-about", "");
     DIR *d = opendir("/usr/share/applications");
     if (!d) return;
     struct dirent *de;
@@ -454,19 +492,130 @@ static void load_apps(void) {
         snprintf(path, sizeof(path), "/usr/share/applications/%s", de->d_name);
         FILE *f = fopen(path, "r");
         if (!f) continue;
-        char line[512], nm[64] = "", ex[200] = "";
+        char line[512], nm[64] = "", ex[200] = "", pkg[64] = "";
+        int hidden = 0;
         while (fgets(line, sizeof(line), f)) {
             size_t ll = strlen(line);
             while (ll > 0 && (line[ll - 1] == '\n' || line[ll - 1] == '\r')) line[--ll] = 0;
             if (strncmp(line, "Name=", 5) == 0 && !nm[0]) snprintf(nm, sizeof(nm), "%.63s", line + 5);
             else if (strncmp(line, "Exec=", 5) == 0) snprintf(ex, sizeof(ex), "%.199s", line + 5);
+            else if (strcmp(line, "NoDisplay=true") == 0) hidden = 1;
         }
         fclose(f);
-        if (ex[0]) add_app(nm[0] ? nm : de->d_name, ex);
+        if (hidden) continue; /* hidden system apps (e.g. Package Installer) are not shown on the desktop */
+        if (strncmp(ex, "aet run ", 8) == 0) snprintf(pkg, sizeof(pkg), "%.63s", ex + 8);
+        if (ex[0]) add_app(nm[0] ? nm : de->d_name, ex, pkg);
     }
     closedir(d);
 }
-static void launch_app(const char *exec) {
+/* /var/lib/aet/uids.db: <pkgid>|<uid>, uids allocated from 10000 */
+static int pkg_uid(const char *pkg) {
+    FILE *f = fopen("/var/lib/aet/uids.db", "r");
+    char line[160];
+    int uid = 0, maxu = 9999;
+    if (f) {
+        while (fgets(line, sizeof(line), f)) {
+            char *bar = strchr(line, '|');
+            if (!bar) continue;
+            *bar = 0;
+            int u = atoi(bar + 1);
+            if (u > maxu) maxu = u;
+            if (strcmp(line, pkg) == 0) uid = u;
+        }
+        fclose(f);
+    }
+    if (uid) return uid;
+    uid = maxu + 1;
+    if (uid > 19999) uid = 10000;
+    f = fopen("/var/lib/aet/uids.db", "a");
+    if (f) { fprintf(f, "%s|%d\n", pkg, uid); fclose(f); }
+    return uid;
+}
+static int perm_granted(const char *pkg, const char *perm) {
+    FILE *f = fopen("/var/lib/aet/permissions.db", "r");
+    if (!f) return 0;
+    char line[200];
+    int ok = 0;
+    while (fgets(line, sizeof(line), f)) {
+        char *b1 = strchr(line, '|');
+        if (!b1) continue;
+        *b1 = 0;
+        char *b2 = strchr(b1 + 1, '|');
+        if (!b2) continue;
+        *b2 = 0;
+        int val = atoi(b2 + 1);
+        if (val && (strcmp(line, pkg) == 0 || strcmp(line, "*") == 0) && strcmp(b1 + 1, perm) == 0) { ok = 1; break; }
+    }
+    fclose(f);
+    return ok;
+}
+static void perm_grant(const char *pkg, const char *perm) {
+    if (perm_granted(pkg, perm)) return;
+    FILE *f = fopen("/var/lib/aet/permissions.db", "a");
+    if (f) { fprintf(f, "%s|%s|1\n", pkg, perm); fclose(f); }
+}
+static void perm_revoke(const char *pkg, const char *perm) {
+    FILE *f = fopen("/var/lib/aet/permissions.db", "r");
+    if (!f) return;
+    static char keep[4096];
+    size_t kl = 0;
+    char line[200];
+    while (fgets(line, sizeof(line), f)) {
+        char cp[200];
+        snprintf(cp, sizeof(cp), "%s", line);
+        char *b1 = strchr(cp, '|');
+        if (!b1) continue;
+        *b1 = 0;
+        char *b2 = strchr(b1 + 1, '|');
+        if (!b2) continue;
+        *b2 = 0;
+        int match = (strcmp(cp, pkg) == 0 && strcmp(b1 + 1, perm) == 0);
+        size_t ll = strlen(line);
+        if (!match && kl + ll < sizeof(keep) - 1) { memcpy(keep + kl, line, ll); kl += ll; }
+    }
+    fclose(f);
+    keep[kl] = 0;
+    f = fopen("/var/lib/aet/permissions.db", "w");
+    if (f) { fwrite(keep, 1, kl, f); fclose(f); }
+}
+static int app_perms(const char *pkg, char perms[][24], int max) {
+    char path[300];
+    snprintf(path, sizeof(path), "/usr/share/aether/apps/%s/aether.appinfo", pkg);
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    char line[300], raw[160] = "";
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, "permissions=", 12) == 0) snprintf(raw, sizeof(raw), "%s", line + 12);
+    }
+    fclose(f);
+    int n = 0;
+    char *save = NULL;
+    for (char *t = strtok_r(raw, ", \n\r", &save); t && n < max; t = strtok_r(NULL, ", \n\r", &save)) {
+        snprintf(perms[n], 24, "%s", t);
+        n++;
+    }
+    return n;
+}
+
+static void launch_raw(const char *exec, const char *pkg) {
+    int uid = 0;
+    char apphome[180] = "/home/aether";
+    if (pkg && *pkg) {
+        uid = pkg_uid(pkg);
+        int safe = 1;
+        for (const char *q = pkg; *q; q++)
+            if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') || *q == '.' || *q == '_' || *q == '-')) safe = 0;
+        if (safe) {
+            snprintf(apphome, sizeof(apphome), "/home/aether/.apps/%s", pkg);
+            char cmd[420];
+            snprintf(cmd, sizeof(cmd), "mkdir -p '%s' && chown %d:%d '%s' && chmod 0700 '%s'", apphome, uid, uid, apphome, apphome);
+            int r = system(cmd);
+            (void)r;
+        } else {
+            uid = 0;
+            snprintf(apphome, sizeof(apphome), "/home/aether");
+        }
+    }
     pid_t pid = fork();
     if (pid == 0) {
         setsid();
@@ -474,13 +623,39 @@ static void launch_app(const char *exec) {
         if (dn >= 0) { dup2(dn, 0); if (dn > 2) close(dn); }
         int lg = open("/var/log/aurora-apps.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
         if (lg >= 0) { dup2(lg, 1); dup2(lg, 2); if (lg > 2) close(lg); }
-        setenv("HOME", "/home/aether", 1);
-        setenv("USER", "aether", 1);
+        setenv("HOME", apphome, 1);
+        setenv("USER", (uid > 0) ? pkg : "aether", 1);
         setenv("PATH", "/usr/local/bin:/usr/bin:/bin:/sbin:/usr/sbin", 1);
         setenv("LANG", "C.UTF-8", 1);
+        if (uid > 0) {
+            /* per-app sandbox UID (10000+): cannot touch other apps' data or system files */
+            if (setgid(uid) != 0) fprintf(stderr, "aurora-desktop: setgid(%s=%d) failed\n", pkg, uid);
+            if (setuid(uid) != 0) fprintf(stderr, "aurora-desktop: setuid(%s=%d) failed\n", pkg, uid);
+        }
         execl("/bin/sh", "sh", "-c", exec, (char *)NULL);
         _exit(127);
     }
+}
+static void launch_app(const char *exec) { launch_raw(exec, NULL); }
+static void launch_app_checked(const char *name, const char *exec, const char *pkg) {
+    if (!pkg || !*pkg) { launch_raw(exec, NULL); return; }
+    char perms[8][24];
+    int n = app_perms(pkg, perms, 8);
+    pp_n = 0;
+    pp_missing[0] = 0;
+    for (int i = 0; i < n; i++) {
+        if (!perm_granted(pkg, perms[i])) {
+            snprintf(pp_list[pp_n], 24, "%s", perms[i]);
+            size_t l = strlen(pp_missing);
+            snprintf(pp_missing + l, sizeof(pp_missing) - l, "%s%s", pp_n ? ", " : "", perms[i]);
+            pp_n++;
+        }
+    }
+    if (pp_n == 0) { launch_raw(exec, pkg); return; }
+    pp_open = 1;
+    snprintf(pp_app, sizeof(pp_app), "%s", name ? name : pkg);
+    snprintf(pp_pkg, sizeof(pp_pkg), "%s", pkg);
+    snprintf(pp_exec, sizeof(pp_exec), "%s", exec);
 }
 
 /* ---------------- launcher layout & hit tests ---------------- */
@@ -665,6 +840,12 @@ static void key_press(int ch) {
 static void mouse_event(int type, int button) {
     /* type: 0 move, 1 down, 2 up */
     if (type == 0) {
+        if (lp_armed && !lp_moved) {
+            int dx = mx - lp_x0, dy = my - lp_y0;
+            if (dx < 0) dx = -dx;
+            if (dy < 0) dy = -dy;
+            if (dx + dy > 14) lp_moved = 1;
+        }
         if (mobile && gdown) {
             if (nav_gesture && !gesture_fired) {
                 long long dt = now_ms() - gt0;
@@ -697,6 +878,10 @@ static void mouse_event(int type, int button) {
         return;
     }
     if (type == 1) { /* down */
+        if (pp_open) { perm_prompt_click(mx, my); return; }
+        if (menu_open) { menu_click(mx, my); return; }
+        if (ai_open) { appinfo_click(mx, my); return; }
+        if (ow_open) { openwith_click(mx, my); return; }
         if (qs_open) { qs_click(mx, my); return; }
         if (mobile) {
             /* start tracking a possible navigation gesture */
@@ -742,8 +927,9 @@ static void mouse_event(int type, int button) {
                 int tx, ty, tw, th;
                 launcher_tile_rect(i, &tx, &ty, &tw, &th);
                 if (mx >= tx && mx < tx + tw && my >= ty && my < ty + th) {
-                    launcher_open = 0;
-                    launch_app(apps[i].exec);
+                    /* press-and-hold opens the app menu; release = tap to launch */
+                    lp_armed = 1; lp_idx = i; lp_moved = 0;
+                    lp_x0 = mx; lp_y0 = my; lp_t0 = now_ms();
                     return;
                 }
             }
@@ -798,6 +984,16 @@ static void mouse_event(int type, int button) {
             }
         }
     } else if (type == 2) { /* up */
+        if (lp_armed) {
+            int idx = lp_idx, moved = lp_moved;
+            lp_armed = 0;
+            if (!moved && idx >= 0 && idx < napps) {
+                launcher_open = 0;
+                launch_app_checked(apps[idx].name, apps[idx].exec, apps[idx].pkg);
+                return;
+            }
+            return;
+        }
         if (mobile && gdown) {
             int fired = gesture_fired;
             gdown = 0;
@@ -1114,7 +1310,20 @@ static void draw_qs(unsigned int *s) {
     long up = 0;
     FILE *uf = fopen("/proc/uptime", "r");
     if (uf) { if (fscanf(uf, "%ld", &up) != 1) up = 0; fclose(uf); }
-    snprintf(t, sizeof(t), "%s   up %ldm", net, up / 60);
+    char bls[16] = "locked";
+    FILE *bf = fopen("/etc/aether/bootloader.conf", "r");
+    if (bf) {
+        char bl[64];
+        while (fgets(bl, sizeof(bl), bf)) {
+            if (strncmp(bl, "state=", 6) == 0) {
+                size_t ll = strlen(bl + 6);
+                while (ll > 0 && (bl[6 + ll - 1] == '\n' || bl[6 + ll - 1] == '\r')) bl[6 + --ll] = 0;
+                snprintf(bls, sizeof(bls), "%.12s", bl + 6);
+            }
+        }
+        fclose(bf);
+    }
+    snprintf(t, sizeof(t), "%s   BL: %s   up %ldm", net, bls, up / 60);
     fill_rect(s, SW, SH, qx, qy + qh - 28, qw, 1, 0x24346e);
     text_draw_clip(s, SW, SH, qx + 14, qy + qh - 22, C_MUTED, t, qw - 28);
 }
@@ -1128,6 +1337,256 @@ static void draw_toast(unsigned int *s) {
     fill_rect(s, SW, SH, x, y, w, 30, 0x1e2c5e);
     fill_rect(s, SW, SH, x, y, 3, 30, C_CYAN);
     text_draw(s, SW, SH, x + 12, y + 7, C_TEXT, t);
+}
+
+/* ---------------- overlays: permissions, app menu, app info, open with ---------------- */
+static void dim_screen(unsigned int *s) {
+    for (int i = 0; i < SW * SH; i++) {
+        unsigned int c = s[i];
+        s[i] = (c >> 1) & 0x7f7f7f;
+    }
+}
+static void card_box(unsigned int *s, int x, int y, int w, int h) {
+    fill_rect(s, SW, SH, x + 4, y + 4, w, h, 0x050816);
+    fill_rect(s, SW, SH, x, y, w, h, C_PANEL);
+    fill_rect(s, SW, SH, x, y, w, 1, C_BLUE);
+    fill_rect(s, SW, SH, x, y + h - 1, w, 1, C_BLUE);
+    fill_rect(s, SW, SH, x, y, 1, h, C_BLUE);
+    fill_rect(s, SW, SH, x + w - 1, y, 1, h, C_BLUE);
+}
+static void cbtn(unsigned int *s, int x, int y, int w, int h, const char *lbl, unsigned int bg) {
+    fill_rect(s, SW, SH, x, y, w, h, bg);
+    int tw = (int)strlen(lbl) * 8;
+    if (tw > w - 6) tw = w - 6;
+    text_draw_clip(s, SW, SH, x + (w - tw) / 2, y + (h - 16) / 2, C_TEXT, lbl, w - 6);
+}
+static void draw_perm_prompt(unsigned int *s) {
+    dim_screen(s);
+    int w = (SW < 560) ? SW - 16 : 440;
+    int h = 136 + pp_n * 22;
+    int x = (SW - w) / 2, y = (SH - h) / 2;
+    card_box(s, x, y, w, h);
+    text_draw(s, SW, SH, x + 14, y + 10, C_CYAN, "Permission request");
+    char t[160];
+    snprintf(t, sizeof(t), "%.60s wants access to:", pp_app);
+    text_draw_clip(s, SW, SH, x + 14, y + 34, C_TEXT, t, w - 28);
+    for (int i = 0; i < pp_n; i++) {
+        snprintf(t, sizeof(t), "  - %.20s", pp_list[i]);
+        text_draw(s, SW, SH, x + 14, y + 58 + i * 22, 0xffb347, t);
+    }
+    int by = y + h - 46;
+    cbtn(s, x + 14, by, (w - 40) / 2, 34, "Deny", 0x5a2330);
+    cbtn(s, x + 26 + (w - 40) / 2, by, (w - 40) / 2, 34, "Allow", 0x1f6b46);
+}
+static void perm_request_show(const char *appname, const char *exec, const char *pkg, const char *missing) {
+    pp_n = 0;
+    pp_missing[0] = 0;
+    char buf[168];
+    snprintf(buf, sizeof(buf), "%s", missing ? missing : "");
+    char *save = NULL;
+    for (char *t = strtok_r(buf, ", ", &save); t && pp_n < 8; t = strtok_r(NULL, ", ", &save)) {
+        snprintf(pp_list[pp_n], 24, "%s", t);
+        pp_n++;
+    }
+    if (pp_n == 0) return;
+    pp_open = 1;
+    snprintf(pp_app, sizeof(pp_app), "%s", appname ? appname : "Application");
+    snprintf(pp_pkg, sizeof(pp_pkg), "%s", pkg ? pkg : "*");
+    snprintf(pp_exec, sizeof(pp_exec), "%s", exec ? exec : "");
+}
+static int perm_prompt_click(int x, int y) {
+    int w = (SW < 560) ? SW - 16 : 440;
+    int h = 136 + pp_n * 22;
+    int gx = (SW - w) / 2, gy = (SH - h) / 2;
+    if (x < gx || x > gx + w || y < gy || y > gy + h) return 1;
+    int by = gy + h - 46;
+    if (y >= by && y < by + 34) {
+        int half = (w - 40) / 2;
+        if (x >= gx + 14 && x < gx + 14 + half) { /* Deny */
+            pp_open = 0;
+            pp_exec[0] = 0;
+            notify("Permission denied");
+            return 1;
+        }
+        if (x >= gx + 26 + half && x < gx + 26 + 2 * half) { /* Allow */
+            for (int i = 0; i < pp_n; i++) perm_grant(pp_pkg, pp_list[i]);
+            char msg[96];
+            snprintf(msg, sizeof(msg), "Permission granted: %.60s", pp_missing);
+            notify(msg);
+            char ex[200];
+            snprintf(ex, sizeof(ex), "%s", pp_exec);
+            char pk[64];
+            snprintf(pk, sizeof(pk), "%s", pp_pkg);
+            pp_open = 0;
+            pp_exec[0] = 0;
+            if (ex[0]) launch_raw(ex, pk);
+            return 1;
+        }
+    }
+    return 1;
+}
+static void menu_geom(int *x, int *y, int *w, int *h) {
+    *w = (SW < 340) ? SW - 20 : 280;
+    *h = 172;
+    *x = (SW - *w) / 2;
+    *y = (SH - *h) / 2;
+}
+static void draw_menu(unsigned int *s) {
+    dim_screen(s);
+    int x, y, w, h;
+    menu_geom(&x, &y, &w, &h);
+    card_box(s, x, y, w, h);
+    const char *nm = (menu_idx >= 0 && menu_idx < napps) ? apps[menu_idx].name : "App";
+    text_draw_clip(s, SW, SH, x + 14, y + 10, C_CYAN, nm, w - 28);
+    cbtn(s, x + 14, y + 38, w - 28, 34, "App info", 0x22305f);
+    cbtn(s, x + 14, y + 78, w - 28, 34, "Uninstall", 0x5a2330);
+    cbtn(s, x + 14, y + 118, w - 28, 34, "Cancel", 0x16214a);
+}
+static int menu_click(int x, int y) {
+    int mx_, my_, mw, mh;
+    menu_geom(&mx_, &my_, &mw, &mh);
+    if (x < mx_ || x > mx_ + mw || y < my_ || y > my_ + mh) { menu_open = 0; return 1; }
+    if (y >= my_ + 38 && y < my_ + 72) { /* App info */
+        ai_open = 1;
+        ai_idx = menu_idx;
+        menu_open = 0;
+        ai_nperm = 0;
+        if (ai_idx >= 0 && ai_idx < napps && apps[ai_idx].pkg[0]) {
+            ai_nperm = app_perms(apps[ai_idx].pkg, ai_perms, 8);
+            for (int i = 0; i < ai_nperm; i++) ai_granted[i] = perm_granted(apps[ai_idx].pkg, ai_perms[i]);
+        }
+        return 1;
+    }
+    if (y >= my_ + 78 && y < my_ + 112) { /* Uninstall */
+        if (menu_idx >= 0 && menu_idx < napps && apps[menu_idx].pkg[0]) {
+            char cmd[256], msg[96];
+            snprintf(cmd, sizeof(cmd), "aet remove '%s'", apps[menu_idx].pkg);
+            launch_app(cmd);
+            snprintf(msg, sizeof(msg), "Uninstalling %.50s", apps[menu_idx].name);
+            notify(msg);
+        } else {
+            notify("System app cannot be uninstalled");
+        }
+        menu_open = 0;
+        menu_idx = -1;
+        reload_apps();
+        return 1;
+    }
+    menu_open = 0;
+    return 1;
+}
+static void ai_geom(int *x, int *y, int *w, int *h) {
+    int rows = ai_nperm > 4 ? 4 : ai_nperm;
+    *w = (SW < 460) ? SW - 16 : 400;
+    *h = 190 + rows * 32;
+    if (*h > SH - 60) *h = SH - 60;
+    *x = (SW - *w) / 2;
+    *y = (SH - *h) / 2;
+}
+static void draw_appinfo(unsigned int *s) {
+    dim_screen(s);
+    int x, y, w, h;
+    ai_geom(&x, &y, &w, &h);
+    card_box(s, x, y, w, h);
+    const char *nm = (ai_idx >= 0 && ai_idx < napps) ? apps[ai_idx].name : "App";
+    text_draw_clip(s, SW, SH, x + 14, y + 10, C_CYAN, nm, w - 28);
+    char t[160];
+    if (ai_idx >= 0 && ai_idx < napps && apps[ai_idx].pkg[0]) {
+        snprintf(t, sizeof(t), "Package: %.60s", apps[ai_idx].pkg);
+        text_draw_clip(s, SW, SH, x + 14, y + 32, C_MUTED, t, w - 28);
+        text_draw(s, SW, SH, x + 14, y + 54, C_TEXT, "Permissions:");
+        for (int i = 0; i < ai_nperm && i < 4; i++) {
+            int ry = y + 76 + i * 32;
+            snprintf(t, sizeof(t), "%.20s", ai_perms[i]);
+            text_draw_clip(s, SW, SH, x + 16, ry + 6, C_TEXT, t, w - 120);
+            cbtn(s, x + w - 100, ry, 86, 26, ai_granted[i] ? "Revoke" : "Grant", ai_granted[i] ? 0x1f6b46 : 0x22305f);
+        }
+        if (ai_nperm == 0) text_draw(s, SW, SH, x + 16, y + 78, C_MUTED, "(no permissions requested)");
+    } else {
+        text_draw(s, SW, SH, x + 14, y + 36, C_MUTED, "System application (no sandbox)");
+    }
+    int by = y + h - 46;
+    cbtn(s, x + 14, by, (w - 40) / 2, 34, "Uninstall", 0x5a2330);
+    cbtn(s, x + 26 + (w - 40) / 2, by, (w - 40) / 2, 34, "Close", 0x22305f);
+}
+static int appinfo_click(int x, int y) {
+    int gx, gy, gw, gh;
+    ai_geom(&gx, &gy, &gw, &gh);
+    if (x < gx || x > gx + gw || y < gy || y > gy + gh) { ai_open = 0; return 1; }
+    if (ai_idx >= 0 && ai_idx < napps && apps[ai_idx].pkg[0]) {
+        for (int i = 0; i < ai_nperm && i < 4; i++) {
+            int ry = gy + 76 + i * 32;
+            if (y >= ry && y < ry + 26 && x >= gx + gw - 100 && x < gx + gw - 14) {
+                if (ai_granted[i]) perm_revoke(apps[ai_idx].pkg, ai_perms[i]);
+                else perm_grant(apps[ai_idx].pkg, ai_perms[i]);
+                ai_granted[i] = !ai_granted[i];
+                return 1;
+            }
+        }
+    }
+    int by = gy + gh - 46;
+    if (y >= by && y < by + 34) {
+        int half = (gw - 40) / 2;
+        if (x >= gx + 14 && x < gx + 14 + half) { /* Uninstall */
+            if (ai_idx >= 0 && ai_idx < napps && apps[ai_idx].pkg[0]) {
+                char cmd[256];
+                snprintf(cmd, sizeof(cmd), "aet remove '%s'", apps[ai_idx].pkg);
+                launch_app(cmd);
+                notify("Uninstalled");
+            } else notify("System app cannot be uninstalled");
+            ai_open = 0;
+            reload_apps();
+            launcher_open = 1;
+            return 1;
+        }
+        if (x >= gx + 26 + half) { ai_open = 0; return 1; }
+    }
+    return 1;
+}
+static void ow_geom(int *x, int *y, int *w, int *h) {
+    *w = (SW < 400) ? SW - 16 : 360;
+    *h = 180;
+    *x = (SW - *w) / 2;
+    *y = (SH - *h) / 2;
+}
+static void openwith_show(Win *t, const char *path) {
+    (void)t;
+    snprintf(ow_path, sizeof(ow_path), "%s", path ? path : "");
+    ow_kind = 0;
+    ow_open = 1;
+}
+static void draw_openwith(unsigned int *s) {
+    dim_screen(s);
+    int x, y, w, h;
+    ow_geom(&x, &y, &w, &h);
+    card_box(s, x, y, w, h);
+    text_draw(s, SW, SH, x + 14, y + 10, C_CYAN, "Open with");
+    const char *bn = strrchr(ow_path, '/');
+    bn = bn ? bn + 1 : ow_path;
+    char t[220];
+    snprintf(t, sizeof(t), "File: %.60s", bn);
+    text_draw_clip(s, SW, SH, x + 14, y + 34, C_MUTED, t, w - 28);
+    cbtn(s, x + 14, y + 62, w - 28, 36, "Package Installer", 0x22305f);
+    text_draw_clip(s, SW, SH, x + 16, y + 104, C_MUTED, "Installs .axp / .asp packages (asks for agreement)", w - 30);
+    cbtn(s, x + 14, y + 130, w - 28, 34, "Cancel", 0x16214a);
+}
+static int openwith_click(int x, int y) {
+    int gx, gy, gw, gh;
+    ow_geom(&gx, &gy, &gw, &gh);
+    if (x < gx || x > gx + gw || y < gy || y > gy + gh) { ow_open = 0; return 1; }
+    if (y >= gy + 62 && y < gy + 98) {
+        ow_open = 0;
+        int safe = ow_path[0] == '/';
+        for (const char *q = ow_path; *q; q++)
+            if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') || *q == '.' || *q == '_' || *q == '-' || *q == '/')) safe = 0;
+        if (!safe) { notify("Invalid file path"); return 1; }
+        char cmd[320];
+        snprintf(cmd, sizeof(cmd), "/usr/bin/aurora-installer '%s'", ow_path);
+        launch_app(cmd);
+        return 1;
+    }
+    if (y >= gy + 130 && y < gy + 164) ow_open = 0;
+    return 1;
 }
 
 static void render(void) {
@@ -1191,6 +1650,10 @@ static void render(void) {
     if (recents_open) draw_recents(screen);
     if (qs_open) draw_qs(screen);
     if (notif[0] && now_ms() < notif_until) draw_toast(screen);
+    if (ow_open) draw_openwith(screen);
+    if (ai_open) draw_appinfo(screen);
+    if (menu_open) draw_menu(screen);
+    if (pp_open) draw_perm_prompt(screen);
 
     if (launcher_open) {
         text_draw(screen, SW, SH, 40, 30, C_CYAN, "Aether");
@@ -1472,6 +1935,9 @@ int main(void) {
         if (notif_until) {
             if (now_ms() < notif_until) dirty = 1;
             else if (now_ms() > notif_until + 200) notif_until = 0;
+        }
+        if (lp_armed && !lp_moved && lp_idx >= 0 && now_ms() - lp_t0 >= 550) {
+            menu_open = 1; menu_idx = lp_idx; lp_armed = 0; dirty = 1;
         }
         if (dirty) { render(); present(); }
         frame++;

@@ -214,6 +214,8 @@ static const Builtin builtins[] = {
     { "gui_rect", NAT_GUI_RECT, 6, TY_INT, {TY_INT,TY_INT,TY_INT,TY_INT,TY_INT,TY_INT} },
     { "gui_button", NAT_GUI_BUTTON, 6, TY_INT, {TY_INT,TY_INT,TY_INT,TY_INT,TY_INT,TY_STR} },
     { "gui_click_hit", NAT_GUI_CLICK_HIT, 4, TY_INT, {TY_INT,TY_INT,TY_INT,TY_INT} },
+    { "request_permission", NAT_PERM_REQ, 1, TY_INT, {TY_STR} },
+    { "open_file", NAT_OPEN_FILE, 1, TY_INT, {TY_STR} },
     { "exec_cmd", NAT_EXEC_CMD, 1, TY_INT, {TY_STR} },
     { NULL, 0, 0, 0, {0} }
 };

@@ -37,7 +37,9 @@ enum {
     NAT_GUI_RECT = 28,
     NAT_EXEC_CMD = 29,
     NAT_GUI_BUTTON = 30,     /* gui_button(fd,x,y,w,h,label)  - draw a widget button */
-    NAT_GUI_CLICK_HIT = 31   /* gui_click_hit(x,y,w,h)        - consume latest click if inside */
+    NAT_GUI_CLICK_HIT = 31,  /* gui_click_hit(x,y,w,h)        - consume latest click if inside */
+    NAT_PERM_REQ = 32,       /* request_permission(name)      - asks the desktop to prompt the user */
+    NAT_OPEN_FILE = 33       /* open_file(path)               - "open with" chooser in the desktop */
 };
 
 /* runtime helpers used by AOT-generated C code */

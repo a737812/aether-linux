@@ -29,7 +29,17 @@
 - [x] 修复：`aetherctl status` 字面量 `\n`、motd 按 runlevel 生成、`services.conf` 启用 syslog 服务并由 aetherd 监管重启、`os-release` 去掉非标准 `ID_LIKE`、应用安装后启动器自动刷新
 - [ ] **SELinux**：评估后默认不启用 —— 仍是单用户 root、initramfs 启动、无 libselinux/策略工具链，开启成本远高于收益；目前用「只读 /system + aet 只写用户区 + 权限最小化」达成同等隔离。等引入多用户/服务账户或应用权限沙箱时再启用（内核已可随时加 `CONFIG_SECURITY_SELINUX`）。
 
-## 0.7.0 "Ember"（当前）
+## 0.8.0 "Forge"（当前）— 安全与应用平台
+
+- [x] UID 策略：1–999 系统预留 / 1000 `aether-core` / 2000 `aether`（普通用户）/ 10000+ 应用沙箱（`docs/UID-POLICY.md`）
+- [x] 应用沙箱：首次启动分配 UID（`/var/lib/aet/uids.db`），桌面 `setgid/setuid` 启动应用，私有 HOME `/home/aether/.apps/<pkg>`（0700）
+- [x] 权限系统：appinfo `permissions=` 解析；首次启动缺权限弹 Permission request（Allow/Deny）；`/var/lib/aet/permissions.db`；内建 `request_permission(name)` → AGP_PERM_REQ 弹窗；
+- [x] 桌面长按：长按图标弹应用菜单（App info / Uninstall / Cancel）；App info 面板逐项 Grant/Revoke 权限 + 卸载；点击短按仍启动
+- [x] 隐藏应用「Package Installer」（`NoDisplay=true`）：同意页 → 安装 → 成功/失败报告；内建 `open_file(path)` + AGP_OPEN_FILE → 桌面 "Open with" 选择器 → Package Installer
+- [x] Bootloader 锁：默认 LOCKED + 校验码；官方解锁不丢数据（「Bootloader」应用 / `aetherctl unlock-bootloader`）；检测篡改 → 擦数据并恢复 LOCKED；控制中心显示 BL 状态
+- [ ] 文件夹（长按拖动应用合并成文件夹）— 延后到 0.9
+
+## 0.7.0 "Ember"
 
 - [x] **Aether GUI 控件库**（字节码应用）：新增内建 `gui_button(fd,x,y,w,h,label)`（标准按钮）与 `gui_click_hit(x,y,w,h)`（点击命中并消费），avm 解释器与 aot AOT 通路同步（native 30/31）；已用脚本化鼠标事件端到端验证点击后计数变化
 - [x] 新示例包 `counter.axp`（预装）：Counter 应用演示 3 个按钮 +1 / -1 / Reset 与 gui_click_hit
@@ -60,8 +70,9 @@
 - [x] 截图快捷键：`F12` / `SysRq` → `/home/aether/Pictures/screenshot-YYYYMMDD-HHMMSS.bmp`
 - [x] Android 应用、arm64 构建、Aether Store、手机版等随 0.4.0 一并发版
 
-## 0.8 规划（未完成，按优先级）
+## 0.9 规划（未完成，按优先级）
 
+- [ ] 应用文件夹：长按拖动应用合并成文件夹，点击打开文件夹
 - [ ] 根盘 + overlay 全盘持久化（当前仍为关键目录绑定）
 - [ ] `aurora-login` 登录管理器与多用户切换
 - [ ] 包签名 ed25519 + 仓库签名校验

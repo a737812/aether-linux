@@ -11,6 +11,8 @@
 #define AGP_FLUSH      4
 #define AGP_RECT       5
 #define AGP_CLOSE      6
+#define AGP_PERM_REQ   7   /* client->server: payload = permission name (runtime permission request) */
+#define AGP_OPEN_FILE  8   /* client->server: payload = file path ("open with...") */
 
 /* server -> client */
 #define AGP_EV_KEY        10

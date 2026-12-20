@@ -66,14 +66,14 @@ jobs:
         run: bash scripts/ui-test.sh
 
       - name: QEMU smoke test (boot to Aurora Desktop + phone mode)
-        run: bash scripts/smoke-test.sh out/aether-linux-0.7.0-x86_64.iso
+        run: bash scripts/smoke-test.sh out/aether-linux-0.8.0-x86_64.iso
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: aether-linux-0.7.0-x86_64
+          name: aether-linux-0.8.0-x86_64
           path: |
-            out/aether-linux-0.7.0-x86_64.iso
+            out/aether-linux-0.8.0-x86_64.iso
             out/initrd.cpio.gz
             out/screens/desktop.png
             out/screens/mobile.png
@@ -96,11 +96,11 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --title "Aether Linux ${TAG}" \
-              --notes "Aether Linux 0.7.0 \"Ember\" — own init (aetherd), package manager (aet) with .asp/.axp + official/community remote sources, ART-like runtime (AetherRT .abc/.oat), Aurora Desktop. New in 0.7.0: Aether GUI toolkit for bytecode .axp apps (gui_button + gui_click_hit + gui_rect, verified end-to-end), new Counter sample app (counter.axp, preinstalled) demonstrating buttons, Recents screen now has a Clear all button. Carried over: Control Center, Settings, HTTPS CA fix, persistent apps, Store install/uninstall, Phone edition, read-only /system, aarch64 + Android builds."
+              --notes "Aether Linux 0.8.0 \"Forge\" — security & app platform release. New: per-app sandbox UIDs (10000+, /var/lib/aet/uids.db, private HOME /home/aether/.apps/<pkg>), permission system (aether.appinfo permissions, first-launch Permission request dialog, permissions.db, runtime request_permission), launcher long-press menu (App info with per-permission Grant/Revoke, Uninstall), hidden Package Installer app with agreement step + error report (opened via Open with from open_file()), Bootloader lock (default LOCKED, official unlock keeps data, tampered state wipes user data, Bootloader unlock app), AGP_PERM_REQ / AGP_OPEN_FILE protocol messages. Also: UID policy (1-999 system, 1000 aether-core, 2000 aether, 10000+ apps). Carried over: GUI toolkit, Control Center, Settings, Store, Phone edition, /system read-only, aarch64 + Android builds."
           fi
           # other workflows (android / arm64) may have created the release first — always upload
           gh release upload "$TAG" --clobber \
-            out/aether-linux-0.7.0-x86_64.iso \
+            out/aether-linux-0.8.0-x86_64.iso \
             out/screens/desktop.png \
             out/screens/mobile.png \
             out/screens/store-phone.png \
