@@ -264,6 +264,26 @@ static void bl_init(void) {
     snprintf(g_bl_state, sizeof(g_bl_state), "%s", state);
     logmsg("bootloader: %s", strcmp(state, "unlocked") == 0 ? "UNLOCKED" : "LOCKED");
 }
+static void grant_display_access(void) {
+    /* the desktop runs as the logged-in user (2000+): let it reach display + input devices */
+    chmod("/dev/fb0", 0666);
+    chmod("/dev/dri/card0", 0666);
+    chmod("/dev/dri/card1", 0666);
+    chmod("/run", 0777);
+    chmod("/tmp", 0777);
+    chown("/run", 0, 0);
+    DIR *d = opendir("/dev/input");
+    if (d) {
+        struct dirent *de;
+        while ((de = readdir(d))) {
+            if (strncmp(de->d_name, "event", 5) != 0) continue;
+            char p[160];
+            snprintf(p, sizeof(p), "/dev/input/%s", de->d_name);
+            chmod(p, 0666);
+        }
+        closedir(d);
+    }
+}
 static void setup_home_perms(void) {
     FILE *uf = fopen("/etc/aether/users.conf", "r");
     if (uf) {
@@ -709,7 +729,7 @@ int main(int argc, char **argv) {
         waitpid(-1, NULL, 0);
         logmsg("aetherd: Aether Linux 2.0.0 'Zenith' booting (kernel init)");
     }
-    if (is_pid1) { setup_persist(); setup_system_ro(); setup_home_perms(); bl_init(); run_modules(); start_network(); }
+    if (is_pid1) { setup_persist(); setup_system_ro(); setup_home_perms(); grant_display_access(); bl_init(); run_modules(); start_network(); }
 
     detect_runlevel();
     logmsg("aetherd: runlevel=%s", g_runlevel);
