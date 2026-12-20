@@ -37,7 +37,7 @@
 - [x] 桌面长按：长按图标弹应用菜单（App info / Uninstall / Cancel）；App info 面板逐项 Grant/Revoke 权限 + 卸载；点击短按仍启动
 - [x] 隐藏应用「Package Installer」（`NoDisplay=true`）：同意页 → 安装 → 成功/失败报告；内建 `open_file(path)` + AGP_OPEN_FILE → 桌面 "Open with" 选择器 → Package Installer
 - [x] Bootloader 锁：默认 LOCKED + 校验码；官方解锁不丢数据（「Bootloader」应用 / `aetherctl unlock-bootloader`）；检测篡改 → 擦数据并恢复 LOCKED；控制中心显示 BL 状态
-- [ ] 文件夹（长按拖动应用合并成文件夹）— 延后到 0.9
+- [x] 文件夹（长按拖动应用合并成文件夹）— 延后，已在 1.0.0 完成
 
 ## 0.7.0 "Ember"
 
@@ -80,7 +80,7 @@
 - [x] 自研浏览器 **Aether Browser**（`aurora-browser`）：地址栏 + 后退/前进/刷新 + `wget`/`curl` 抓取 + 自研 HTML 解析（标题/段落/列表/链接/图片占位/实体/`<hr>`）+ 点击链接 + 滚动
 - [ ] 浏览器后续：CSS 基础样式、表单输入、Cookie/本地存储、图片解码显示、JS 引擎（独立 AetherRT 脚本层）
 - [ ] Firefox 移植：结论为不可行（目标环境无 GTK/X11/Wayland、无 Rust 工具链，体量超出镜像承载），改为自研浏览器
-- [ ] 应用文件夹（长按拖动合并）仍延后（0.8 遗留）
+- [x] 应用文件夹（长按拖动合并）— 已在 1.0.0 完成
 
 ## 1.0.0 "Horizon"（当前）— 正式版
 
@@ -91,7 +91,6 @@
 
 ## 1.x 规划（未完成，按优先级）
 
-- [ ] 应用文件夹：长按拖动应用合并成文件夹，点击打开文件夹
 - [ ] 根盘 + overlay 全盘持久化（当前仍为关键目录绑定）
 - [ ] `aurora-login` 登录管理器与多用户切换
 - [ ] 包签名 ed25519 + 仓库签名校验
