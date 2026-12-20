@@ -29,7 +29,14 @@
 - [x] 修复：`aetherctl status` 字面量 `\n`、motd 按 runlevel 生成、`services.conf` 启用 syslog 服务并由 aetherd 监管重启、`os-release` 去掉非标准 `ID_LIKE`、应用安装后启动器自动刷新
 - [ ] **SELinux**：评估后默认不启用 —— 仍是单用户 root、initramfs 启动、无 libselinux/策略工具链，开启成本远高于收益；目前用「只读 /system + aet 只写用户区 + 权限最小化」达成同等隔离。等引入多用户/服务账户或应用权限沙箱时再启用（内核已可随时加 `CONFIG_SECURITY_SELINUX`）。
 
-## 0.4.0 "Boreal"（当前）
+## 0.5.0 "Cascade"（当前）
+
+- [x] **快捷设置 + 通知（toast）**：桌面点击面板时钟 / 手机版点击状态栏时间打开卡片：亮度滑块与 ±、壁纸切换、导航方式切换、截图、设置、重启、关机；截图等操作弹出 toast 通知
+- [x] **应用持久化补全**：持久化盘绑定 `/usr/share/applications`、`/usr/share/aether/apps`、`/opt`（首次自动从镜像播种，兼容 0.2-0.4 旧盘）——修复第三方应用重启后图标/文件丢失
+- [x] **Aether Store**：已安装判定支持 `org.aether.*` 后缀匹配；已装包显示 Uninstall，一键卸载（`aet remove <id>`）
+- [x] 版本 0.5.0 "Cascade"（x86_64 + arm64 + Android 同步）
+
+## 0.4.0 "Boreal"
 
 - [x] 修复 HTTPS 远程源：镜像内置 CA 根证书（`/etc/ssl/certs/ca-certificates.crt`、`/etc/ssl/cert.pem`），`aet` 的 wget/curl 调用带 `--ca-certificate`/`--cacert` 并在校验失败时安全兜底重试（包内容仍强制 sha256）
 - [x] 设置中心重写（`aurora-settings`）：Display 亮度滑块/预设（软件调光，写 `brightness=`）、Appearance 6 套壁纸（Aurora / Deep Space / Sunset / Violet Nebula / Monochrome / Solid Midnight）与 6 种强调色、Navigation 导航方式（both / buttons / gesture / off）、System Update 一键检查更新 + 一键安装全部更新 + 输出日志、About
@@ -38,7 +45,7 @@
 - [x] 截图快捷键：`F12` / `SysRq` → `/home/aether/Pictures/screenshot-YYYYMMDD-HHMMSS.bmp`
 - [x] Android 应用、arm64 构建、Aether Store、手机版等随 0.4.0 一并发版
 
-## 0.5 规划（未完成，按优先级）
+## 0.6 规划（未完成，按优先级）
 
 - [ ] 根盘 + overlay 全盘持久化（当前仍为关键目录绑定）
 - [ ] `aurora-login` 登录管理器与多用户切换

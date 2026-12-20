@@ -29,7 +29,7 @@ for url, tag in [('https://example.invalid/official', 'official'),
     open(os.path.join(d, 'index.txt'), 'w').write('\n'.join(lines) + '\n')
 open(os.path.join(t, 'repo.conf'), 'w').write(
     'official https://example.invalid/official\ncommunity https://example.invalid/community\n')
-open(os.path.join(t, 'installed.db'), 'w').write('hello|1.0.0\n')
+open(os.path.join(t, 'installed.db'), 'w').write('org.aether.hello|1.0.0\n')
 PY
 
 run_desktop() { # $1=name  [env assignments...]
@@ -76,6 +76,11 @@ run_desktop phone-settings AURORA_W=480 AURORA_H=854 AURORA_MOBILE=1 \
   AURORA_DEMO_APP="$BIN/aurora-settings"
 grep -q "mode=phone" "$T/shots/phone-settings.log" || { echo "UI TEST FAILED: phone settings not rendered"; cat "$T/shots/phone-settings.log"; exit 1; }
 cp "$T/shots/phone-settings.png" "$OUT/screens/settings-phone.png" 2>/dev/null || true
+
+echo "[ui-test] phone 480x854 quick settings sheet"
+run_desktop phone-qs AURORA_W=480 AURORA_H=854 AURORA_MOBILE=1 AURORA_QS=1 \
+  AURORA_DEMO_APP=/nonexistent
+cp "$T/shots/phone-qs.png" "$OUT/screens/quick-phone.png" 2>/dev/null || true
 
 echo "[ui-test] desktop 1024x768 + Aether Store"
 run_desktop desktop-store AURORA_W=1024 AURORA_H=768 \

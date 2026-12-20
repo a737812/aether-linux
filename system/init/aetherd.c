@@ -22,6 +22,7 @@
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <time.h>
+#include <dirent.h>
 
 #define AETHERD_SOCK "/run/aetherd.sock"
 #define MAX_SERVICES 32
@@ -100,6 +101,27 @@ static void bind_persist(const char *target) {
         logmsg("aetherd: persist bind %s", target);
 }
 
+static void run_sh(const char *cmd) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        int dn = open("/dev/null", O_WRONLY);
+        if (dn >= 0) { dup2(dn, 1); dup2(dn, 2); if (dn > 2) close(dn); }
+        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        _exit(0);
+    }
+    int st = 0;
+    waitpid(pid, &st, 0);
+}
+static int dir_has_entries(const char *path) {
+    DIR *d = opendir(path);
+    if (!d) return 0;
+    struct dirent *de;
+    int n = 0;
+    while ((de = readdir(d))) if (strcmp(de->d_name, ".") && strcmp(de->d_name, "..")) { n = 1; break; }
+    closedir(d);
+    return n;
+}
+
 static void setup_persist(void) {
     static const char *cands[] = { "/dev/vda", "/dev/sda", "/dev/vdb", "/dev/sdb", "/dev/nvme0n1", NULL };
     const char *dev = NULL;
@@ -134,23 +156,27 @@ static void setup_persist(void) {
     mkdir_p("/data/var/cache/aet", 0755);
     mkdir_p("/data/home/aether", 0755);
     mkdir_p("/data/etc/aether", 0755);
+    mkdir_p("/data/usr/share/applications", 0755);
+    mkdir_p("/data/usr/share/aether/apps", 0755);
+    mkdir_p("/data/opt", 0755);
     if (fresh) {
-        pid_t pid = fork();
-        if (pid == 0) {
-            int dn = open("/dev/null", O_WRONLY);
-            if (dn >= 0) { dup2(dn, 1); dup2(dn, 2); }
-            execl("/bin/sh", "sh", "-c", "cp -a /etc/aether/. /data/etc/aether/ 2>/dev/null", (char *)NULL);
-            _exit(0);
-        }
-        int st = 0;
-        waitpid(pid, &st, 0);
+        run_sh("cp -a /etc/aether/. /data/etc/aether/ 2>/dev/null");
         int f = open("/data/.aether_persist", O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (f >= 0) { ssize_t r = write(f, "aether-persist-v1\n", 18); (void)r; close(f); }
     }
+    /* seed the persisted app directories from the image the first time they are empty
+     * (also upgrades existing 0.2-0.4 disks) so preinstalled apps stay visible */
+    if (!dir_has_entries("/data/usr/share/applications"))
+        run_sh("cp -a /usr/share/applications/. /data/usr/share/applications/ 2>/dev/null");
+    if (!dir_has_entries("/data/usr/share/aether/apps"))
+        run_sh("cp -a /usr/share/aether/apps/. /data/usr/share/aether/apps/ 2>/dev/null");
     bind_persist("/etc/aether");
     bind_persist("/var/lib/aet");
     bind_persist("/var/cache/aet");
     bind_persist("/home");
+    bind_persist("/usr/share/applications");
+    bind_persist("/usr/share/aether/apps");
+    bind_persist("/opt");
     logmsg("aetherd: persistent storage on %s mounted at /data (%s)", dev, fresh ? "fresh" : "existing");
     sync();
 }
@@ -290,7 +316,7 @@ static void write_motd(void) {
     int desktop = (strcmp(g_runlevel, "desktop") == 0);
     char buf[640];
     snprintf(buf, sizeof(buf),
-        "\n  AETHER LINUX 0.4.0 \"Boreal\"\n  ----------------------------\n"
+        "\n  AETHER LINUX 0.5.0 \"Cascade\"\n  ----------------------------\n"
         "  %s\n"
         "  aetherctl status      init control\n"
         "  aet list              installed packages\n"
@@ -490,7 +516,7 @@ static void reap_children(void) {
 
 int main(int argc, char **argv) {
     if (argc > 1 && (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0)) {
-        printf("aetherd 0.4.0 (Aether Linux init)\n");
+        printf("aetherd 0.5.0 (Aether Linux init)\n");
         return 0;
     }
     int is_pid1 = (getpid() == 1);
@@ -512,7 +538,7 @@ int main(int argc, char **argv) {
             _exit(0);
         }
         waitpid(-1, NULL, 0);
-        logmsg("aetherd: Aether Linux 0.4.0 'Boreal' booting (kernel init)");
+        logmsg("aetherd: Aether Linux 0.5.0 'Cascade' booting (kernel init)");
     }
     if (is_pid1) { setup_persist(); setup_system_ro(); start_network(); }
 

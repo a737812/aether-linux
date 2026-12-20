@@ -102,6 +102,39 @@ static char g_wallpaper[24] = "aurora";
 static char g_nav[16] = "";
 static long long g_cfg_last = 0;
 
+/* quick settings sheet + toast notifications */
+static int qs_open = 0;
+static char notif[160] = "";
+static long long notif_until = 0;
+static void notify(const char *msg);
+static int qs_click(int x, int y);
+static void draw_qs(unsigned int *s);
+static void draw_toast(unsigned int *s);
+static void load_desktop_conf(void);
+static void apply_nav_conf(void);
+static void take_screenshot(void);
+static void desk_conf_set(const char *key, const char *val) {
+    const char *p = getenv("AETHER_DESKTOP_CONF");
+    if (!p || !*p) p = "/etc/aether/desktop.conf";
+    char buf[2048];
+    size_t blen = 0;
+    FILE *f = fopen(p, "r");
+    if (f) { blen = fread(buf, 1, sizeof(buf) - 1, f); buf[blen] = 0; fclose(f); } else buf[0] = 0;
+    char out[2560];
+    size_t olen = 0, kl = strlen(key);
+    char *q = buf;
+    while (*q) {
+        char *nl = strchr(q, '\n');
+        size_t ll = nl ? (size_t)(nl - q) : strlen(q);
+        int skip = (ll > kl && strncmp(q, key, kl) == 0 && q[kl] == '=');
+        if (!skip && ll > 0 && olen + ll + 1 < sizeof(out)) { memcpy(out + olen, q, ll); olen += ll; out[olen++] = '\n'; }
+        q = nl ? nl + 1 : q + ll;
+    }
+    olen += (size_t)snprintf(out + olen, sizeof(out) - olen, "%s=%s\n", key, val);
+    int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) { ssize_t r = write(fd, out, olen); (void)r; close(fd); }
+}
+
 static void on_sig(int s) { (void)s; g_run = 0; }
 
 /* ---------------- drawing primitives ---------------- */
@@ -604,6 +637,7 @@ static void take_screenshot(void) {
     free(line);
     fclose(f);
     fprintf(stderr, "aurora-desktop: screenshot saved to %s\n", path);
+    notify("Screenshot saved to ~/Pictures");
 }
 
 static void key_press(int ch) {
@@ -653,6 +687,7 @@ static void mouse_event(int type, int button) {
         return;
     }
     if (type == 1) { /* down */
+        if (qs_open) { qs_click(mx, my); return; }
         if (mobile) {
             /* start tracking a possible navigation gesture */
             gdown = 1; gx0 = mx; gy0 = my; gt0 = now_ms(); gesture_fired = 0;
@@ -677,7 +712,12 @@ static void mouse_event(int type, int button) {
                 }
                 return;
             }
-            if (my < STATUS_H) { gdown = 0; nav_home(); return; }
+            if (my < STATUS_H) {
+                gdown = 0;
+                if (mx >= SW - 100) { qs_open = !qs_open; return; }
+                nav_home();
+                return;
+            }
         }
         if (launcher_open) {
             for (int i = 0; i < napps; i++) {
@@ -699,6 +739,7 @@ static void mouse_event(int type, int button) {
                 if (launcher_open) reload_apps();
                 return;
             }
+            if (mx >= SW - 110) { qs_open = !qs_open; return; }
             for (int i = 0; i < nwin; i++) {
                 int bx, bw;
                 panel_task_rect(i, &bx, &bw);
@@ -849,6 +890,142 @@ static void draw_recents(unsigned int *s) {
     }
 }
 
+/* ---------------- quick settings sheet & toast ---------------- */
+static const char *qs_wp[]  = { "aurora", "space", "sunset", "violet", "mono", "solid" };
+static const char *qs_wpl[] = { "Aurora", "Deep Space", "Sunset", "Violet", "Mono", "Solid" };
+static const char *qs_navv[] = { "both", "buttons", "gesture", "off" };
+static const char *qs_navl[] = { "Buttons + Gesture", "Buttons only", "Gesture only", "Off" };
+
+static void notify(const char *msg) {
+    snprintf(notif, sizeof(notif), "%s", msg);
+    notif_until = now_ms() + 3500;
+}
+static void qs_set_bright(int b) {
+    if (b < 10) b = 10;
+    if (b > 100) b = 100;
+    g_bright = b;
+    char v[16];
+    snprintf(v, sizeof(v), "%d", b);
+    desk_conf_set("brightness", v);
+}
+static void qs_cycle_wallpaper(void) {
+    int cur = 0;
+    for (int i = 0; i < 6; i++) if (strcmp(g_wallpaper, qs_wp[i]) == 0) cur = i;
+    int nx = (cur + 1) % 6;
+    snprintf(g_wallpaper, sizeof(g_wallpaper), "%s", qs_wp[nx]);
+    desk_conf_set("wallpaper", g_wallpaper);
+    make_background();
+    char m[64];
+    snprintf(m, sizeof(m), "Wallpaper: %s", qs_wpl[nx]);
+    notify(m);
+}
+static void qs_cycle_nav(void) {
+    int cur = 0;
+    for (int i = 0; i < 4; i++) if (strcmp(g_nav, qs_navv[i]) == 0) cur = i;
+    int nx = (cur + 1) % 4;
+    snprintf(g_nav, sizeof(g_nav), "%s", qs_navv[nx]);
+    desk_conf_set("nav", g_nav);
+    apply_nav_conf();
+    char m[64];
+    snprintf(m, sizeof(m), "Navigation: %s", qs_navl[nx]);
+    notify(m);
+}
+static const char *qs_nav_label(void) {
+    for (int i = 0; i < 4; i++) if (strcmp(g_nav, qs_navv[i]) == 0) return qs_navl[i];
+    if (nav_buttons && nav_gesture) return qs_navl[0];
+    if (nav_buttons) return qs_navl[1];
+    if (nav_gesture) return qs_navl[2];
+    return qs_navl[3];
+}
+static const char *qs_wp_label(void) {
+    for (int i = 0; i < 6; i++) if (strcmp(g_wallpaper, qs_wp[i]) == 0) return qs_wpl[i];
+    return qs_wpl[0];
+}
+static void qs_rect(int *x, int *y, int *w, int *h) {
+    if (mobile) { *w = SW - 16; *h = 300; *x = 8; *y = SH - NAV_H - *h - 8; }
+    else { *w = 360; *h = 300; *x = SW - *w - 12; *y = SH - PANEL_H - *h - 12; }
+}
+static int qs_click(int x, int y) {
+    int qx, qy, qw, qh;
+    qs_rect(&qx, &qy, &qw, &qh);
+    if (x < qx || x > qx + qw || y < qy || y > qy + qh) { qs_open = 0; return 1; }
+    if (y >= qy + 56 && y <= qy + 72 && x >= qx + 14 && x <= qx + qw - 14) {
+        qs_set_bright(10 + (x - (qx + 14)) * 90 / (qw - 28));
+        return 1;
+    }
+    if (y >= qy + 80 && y < qy + 110) {
+        if (x >= qx + 14 && x < qx + 60) { qs_set_bright(g_bright - 10); return 1; }
+        if (x >= qx + 66 && x < qx + 112) { qs_set_bright(g_bright + 10); return 1; }
+    }
+    if (y >= qy + 120 && y < qy + 154 && x >= qx + 14 && x < qx + qw - 14) { qs_cycle_wallpaper(); return 1; }
+    if (y >= qy + 160 && y < qy + 194 && x >= qx + 14 && x < qx + qw - 14) { qs_cycle_nav(); return 1; }
+    if (y >= qy + 206 && y < qy + 242) {
+        int bw = (qw - 28 - 18) / 4;
+        for (int i = 0; i < 4; i++) {
+            int bx = qx + 14 + i * (bw + 6);
+            if (x >= bx && x < bx + bw) {
+                if (i == 0) { qs_open = 0; take_screenshot(); notify("Screenshot saved to ~/Pictures"); }
+                else if (i == 1) { qs_open = 0; launch_app("/usr/bin/aurora-settings"); }
+                else if (i == 2) { qs_open = 0; launch_app("aetherctl reboot"); }
+                else if (i == 3) { qs_open = 0; launch_app("aetherctl poweroff"); }
+                return 1;
+            }
+        }
+    }
+    return 1;
+}
+static void draw_qs(unsigned int *s) {
+    for (int i = 0; i < SW * SH; i++) {
+        unsigned int c = s[i];
+        s[i] = (c >> 1) & 0x7f7f7f;
+    }
+    int qx, qy, qw, qh;
+    qs_rect(&qx, &qy, &qw, &qh);
+    fill_rect(s, SW, SH, qx + 4, qy + 4, qw, qh, 0x050816);
+    fill_rect(s, SW, SH, qx, qy, qw, qh, C_PANEL);
+    fill_rect(s, SW, SH, qx, qy, qw, 1, C_BLUE);
+    fill_rect(s, SW, SH, qx, qy + qh - 1, qw, 1, C_BLUE);
+    fill_rect(s, SW, SH, qx, qy, 1, qh, C_BLUE);
+    fill_rect(s, SW, SH, qx + qw - 1, qy, 1, qh, C_BLUE);
+    text_draw(s, SW, SH, qx + 14, qy + 10, C_CYAN, "Quick settings");
+    char t[96];
+    snprintf(t, sizeof(t), "Brightness %d%%", g_bright);
+    text_draw(s, SW, SH, qx + 14, qy + 36, C_TEXT, t);
+    fill_rect(s, SW, SH, qx + 14, qy + 56, qw - 28, 16, 0x1b2450);
+    fill_rect(s, SW, SH, qx + 14, qy + 56, (qw - 28) * g_bright / 100, 16, C_CYAN);
+    fill_rect(s, SW, SH, qx + 14, qy + 80, 46, 30, 0x22305f);
+    text_draw(s, SW, SH, qx + 33, qy + 88, C_TEXT, "-");
+    fill_rect(s, SW, SH, qx + 66, qy + 80, 46, 30, 0x22305f);
+    text_draw(s, SW, SH, qx + 85, qy + 88, C_TEXT, "+");
+    fill_rect(s, SW, SH, qx + 14, qy + 120, qw - 28, 34, 0x16214a);
+    snprintf(t, sizeof(t), "Wallpaper: %s  (tap to change)", qs_wp_label());
+    text_draw_clip(s, SW, SH, qx + 22, qy + 129, C_TEXT, t, qw - 44);
+    fill_rect(s, SW, SH, qx + 14, qy + 160, qw - 28, 34, 0x16214a);
+    snprintf(t, sizeof(t), "Navigation: %s", qs_nav_label());
+    text_draw_clip(s, SW, SH, qx + 22, qy + 169, C_TEXT, t, qw - 44);
+    int bw = (qw - 28 - 18) / 4;
+    const char *lbl[4] = { "Shot", "Settings", "Reboot", "Off" };
+    const unsigned int col[4] = { 0x22305f, 0x22305f, 0x5a2330, 0x5a2330 };
+    for (int i = 0; i < 4; i++) {
+        int bx = qx + 14 + i * (bw + 6);
+        fill_rect(s, SW, SH, bx, qy + 206, bw, 36, col[i]);
+        int tw = (int)strlen(lbl[i]) * 8;
+        text_draw(s, SW, SH, bx + (bw - tw) / 2, qy + 216, C_TEXT, lbl[i]);
+    }
+    text_draw(s, SW, SH, qx + 14, qy + 256, C_MUTED, "Tap outside to close");
+}
+static void draw_toast(unsigned int *s) {
+    if (!notif[0]) return;
+    int maxch = (SW - 40) / 8;
+    char t[64];
+    snprintf(t, sizeof(t), "%.*s", maxch, notif);
+    int w = (int)strlen(t) * 8 + 24;
+    int x = (SW - w) / 2, y = (mobile ? STATUS_H : 0) + 10;
+    fill_rect(s, SW, SH, x, y, w, 30, 0x1e2c5e);
+    fill_rect(s, SW, SH, x, y, 3, 30, C_CYAN);
+    text_draw(s, SW, SH, x + 12, y + 7, C_TEXT, t);
+}
+
 static void render(void) {
     memcpy(screen, bg, (size_t)SW * SH * 4);
     if (launcher_open) {
@@ -908,6 +1085,8 @@ static void render(void) {
     text_draw(screen, SW, SH, SW - 60, py + 12, C_TEXT, ck);
     }
     if (recents_open) draw_recents(screen);
+    if (qs_open) draw_qs(screen);
+    if (notif[0] && now_ms() < notif_until) draw_toast(screen);
 
     if (launcher_open) {
         text_draw(screen, SW, SH, 40, 30, C_CYAN, "Aether");
@@ -1119,6 +1298,7 @@ int main(void) {
     load_apps();
     setup_socket();
     setup_input();
+    if (getenv("AURORA_QS")) qs_open = 1;
     render();
     present();
     fprintf(stderr, "AURORA_READY %dx%d apps=%d wins=%d\n", SW, SH, napps, nwin);
@@ -1183,6 +1363,10 @@ int main(void) {
             apply_nav_conf();
             if (strcmp(oldwall, g_wallpaper) != 0) { make_background(); dirty = 1; }
             dirty = 1; /* cheap full redraw also refreshes accent colour */
+        }
+        if (notif_until) {
+            if (now_ms() < notif_until) dirty = 1;
+            else if (now_ms() > notif_until + 200) notif_until = 0;
         }
         if (dirty) { render(); present(); }
         frame++;

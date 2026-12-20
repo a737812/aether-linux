@@ -67,18 +67,33 @@ static void trim(char *s) {
     while (l > 0 && (s[l - 1] == '\n' || s[l - 1] == '\r' || s[l - 1] == ' ' || s[l - 1] == '\t')) s[--l] = 0;
 }
 
-static int is_installed(const char *name) {
+/* repo index name ("hello") -> installed id ("org.aether.hello"): equal or ".suffix" match */
+static int installed_id(const char *name, char *out, size_t osz) {
     FILE *f = fopen(installed_db_path(), "r");
     if (!f) return 0;
     char line[256];
     size_t nl = strlen(name);
     int found = 0;
     while (fgets(line, sizeof(line), f)) {
-        if (strncmp(line, name, nl) == 0 && line[nl] == '|') { found = 1; break; }
+        char *bar = strchr(line, '|');
+        if (!bar) continue;
+        size_t idl = (size_t)(bar - line);
+        int match = (idl == nl && strncmp(line, name, nl) == 0) ||
+                    (idl > nl && line[idl - nl - 1] == '.' && strncmp(line + idl - nl, name, nl) == 0);
+        if (match) {
+            if (out && osz) {
+                size_t c = idl < osz - 1 ? idl : osz - 1;
+                memcpy(out, line, c);
+                out[c] = 0;
+            }
+            found = 1;
+            break;
+        }
     }
     fclose(f);
     return found;
 }
+static int is_installed(const char *name) { return installed_id(name, NULL, 0); }
 
 static void refresh_installed_flags(void) {
     for (int t = 0; t < 2; t++)
@@ -164,7 +179,7 @@ static const char *last_line(const char *buf) {
 
 static void start_job(int kind, const char *name) {
     if (job_pid > 0) {
-        snprintf(status, sizeof(status), "Busy: %s ...", job_kind == 1 ? job_name : "refreshing repositories");
+        snprintf(status, sizeof(status), "Busy: %s ...", job_kind == 2 ? "refreshing repositories" : job_name);
         status_kind = 0;
         return;
     }
@@ -172,6 +187,14 @@ static void start_job(int kind, const char *name) {
         snprintf(status, sizeof(status), "%s is already installed", name);
         status_kind = 1;
         return;
+    }
+    char target[128] = "";
+    if (kind == 3) {
+        if (!name || !installed_id(name, target, sizeof(target))) {
+            snprintf(status, sizeof(status), "%s is not installed", name ? name : "?");
+            status_kind = 0;
+            return;
+        }
     }
     int pfd[2];
     if (pipe(pfd) < 0) return;
@@ -183,6 +206,7 @@ static void start_job(int kind, const char *name) {
         setenv("PATH", "/usr/local/bin:/usr/bin:/bin:/sbin:/usr/sbin", 1);
         setenv("HOME", "/home/aether", 1);
         if (kind == 1) execlp(aet_bin(), "aet", "install", name, (char *)NULL);
+        else if (kind == 3) execlp(aet_bin(), "aet", "remove", target, (char *)NULL);
         else execlp(aet_bin(), "aet", "update", (char *)NULL);
         _exit(127);
     }
@@ -193,6 +217,9 @@ static void start_job(int kind, const char *name) {
     if (kind == 1) {
         snprintf(job_name, sizeof(job_name), "%s", name ? name : "");
         snprintf(status, sizeof(status), "Installing %s ...", job_name);
+    } else if (kind == 3) {
+        snprintf(job_name, sizeof(job_name), "%s", name ? name : "");
+        snprintf(status, sizeof(status), "Removing %s ...", job_name);
     } else {
         snprintf(status, sizeof(status), "Refreshing repositories ...");
     }
@@ -212,6 +239,9 @@ static void pump_job(void) {
         int ok = WIFEXITED(st) && WEXITSTATUS(st) == 0;
         if (job_kind == 1) {
             if (ok) { snprintf(status, sizeof(status), "Installed %s", job_name); status_kind = 1; }
+            else { snprintf(status, sizeof(status), "Failed: %.150s", last_line(job_out)); status_kind = 2; }
+        } else if (job_kind == 3) {
+            if (ok) { snprintf(status, sizeof(status), "Removed %s", job_name); status_kind = 1; }
             else { snprintf(status, sizeof(status), "Failed: %.150s", last_line(job_out)); status_kind = 2; }
         } else {
             load_repo();
@@ -285,11 +315,11 @@ static void render(void) {
         snprintf(title, sizeof(title), "%s  %s  [%s]", items[t][i].name, items[t][i].ver, items[t][i].kind);
         fit_text(14, ry + 7, UI_TEXT, title, W - 20 - 96);
         fit_text(14, ry + 24, UI_MUTED, items[t][i].desc, W - 20 - 96);
-        int busy = (job_kind == 1 && strcmp(job_name, items[t][i].name) == 0);
+        int busy = (job_kind != 2 && strcmp(job_name, items[t][i].name) == 0);
         unsigned int bc = busy ? 0x6b5320 : (items[t][i].inst ? 0x1f6b46 : UI_ACCENT);
         int bx = W - 92, by = ry + (rh - 4 - 26) / 2;
         ui_fill(&ui, bx, by, 84, 26, bc);
-        const char *bl = busy ? "Working" : (items[t][i].inst ? "Installed" : "Install");
+        const char *bl = busy ? "Working" : (items[t][i].inst ? "Uninstall" : "Install");
         ui_text(&ui, bx + (84 - (int)strlen(bl) * 8) / 2, by + 5, 0xffffff, bl);
     }
     /* footer */
@@ -318,7 +348,8 @@ static void key_event(int k) {
     if (k == AGP_KEY_LEFT) { switch_tab(0); return; }
     if (k == AGP_KEY_UP && sel[t] > 0) sel[t]--;
     else if (k == AGP_KEY_DOWN && sel[t] < n - 1) sel[t]++;
-    else if (k == AGP_KEY_ENTER && n > 0) start_job(1, items[t][sel[t]].name);
+    else if (k == AGP_KEY_ENTER && n > 0)
+        start_job(items[t][sel[t]].inst ? 3 : 1, items[t][sel[t]].name);
     else if (k == 'r' || k == 'R') start_job(2, NULL);
 }
 
@@ -357,8 +388,9 @@ static void mouse_move(int x, int y) {
 static void mouse_up(int x, int y) {
     (void)x; (void)y;
     if (pressing && !moved && down_idx >= 0 && down_idx < nitems[tab]) {
-        /* one tap = install the whole package (download + verify + unpack + AOT) */
-        start_job(1, items[tab][down_idx].name);
+        /* one tap = install the whole package (download + verify + unpack + AOT);
+         * tapping an installed package removes it */
+        start_job(items[tab][down_idx].inst ? 3 : 1, items[tab][down_idx].name);
     }
     pressing = 0; moved = 0; down_idx = -1;
 }
