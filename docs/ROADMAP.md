@@ -70,7 +70,7 @@
 - [x] 截图快捷键：`F12` / `SysRq` → `/home/aether/Pictures/screenshot-YYYYMMDD-HHMMSS.bmp`
 - [x] Android 应用、arm64 构建、Aether Store、手机版等随 0.4.0 一并发版
 
-## 0.9.0 "Gale"（当前）— Root 与浏览器
+## 0.9.0 "Gale" — Root 与浏览器
 
 - [x] 预装 **Root Manager**（`aurora-root`）：第三方应用逐个 Grant / Revoke root（`permissions.db` 的 `<pkg>|root|1`）
 - [x] 授予 root 的应用在 `launch_raw` 中不再降权，设置 `AETHER_ROOTED=1`（`root_granted()` 支持 `*` 通配）
@@ -82,7 +82,14 @@
 - [ ] Firefox 移植：结论为不可行（目标环境无 GTK/X11/Wayland、无 Rust 工具链，体量超出镜像承载），改为自研浏览器
 - [ ] 应用文件夹（长按拖动合并）仍延后（0.8 遗留）
 
-## 0.10 规划（未完成，按优先级）
+## 1.0.0 "Horizon"（当前）— 正式版
+
+- [x] 桌面文件夹：启动器内拖动应用磁贴合并 / 拖入已有文件夹，文件夹磁贴 2×2 迷你图标，点击或长按打开文件夹面板，面板内点应用启动、Ungroup 解散，持久化 `/var/lib/aet/folders.db`（最多 8 个）
+- [x] 浏览器起始页与书签：`b` 收藏当前页（`/var/lib/aet/browser_bookmarks.db`，最多 24 条），`h` 回起始页，书签可点击
+- [x] 版本号进入 1.0 系列（0.9 → 1.0）
+- [ ] 应用文件夹：自定义文件夹名、文件夹内长按移除单个应用（当前只能整体 Ungroup）
+
+## 1.x 规划（未完成，按优先级）
 
 - [ ] 应用文件夹：长按拖动应用合并成文件夹，点击打开文件夹
 - [ ] 根盘 + overlay 全盘持久化（当前仍为关键目录绑定）

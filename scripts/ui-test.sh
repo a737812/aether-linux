@@ -97,6 +97,10 @@ echo "[ui-test] desktop 1024x768 Aether Browser (file:// page)"
 printf '<html><head><title>Test Page</title><script>var x=1;</script></head><body><h1>Hello</h1><p>Text <a href="/a.html">link</a></p></body></html>' > "$T/test.html"
 run_desktop desktop-browser AURORA_W=1024 AURORA_H=768 AURORA_DEMO_APP="$BIN/aurora-browser file://$T/test.html"
 
+echo "[ui-test] desktop 1024x768 launcher with a folder tile"
+printf 'f 0 Work\nm 0 Terminal\nm 0 Calculator\n' > "$T/folders.db"
+run_desktop desktop-folders AURORA_W=1024 AURORA_H=768 AURORA_DEMO_LAUNCHER=1 AURORA_DEMO_APP=/nonexistent AETHER_FOLDERS="$T/folders.db"
+
 mkdir -p "$OUT/screens"
 cp "$T/shots/phone-store.png" "$OUT/screens/store-phone.png" 2>/dev/null || true
 echo "UI TEST PASSED: phone + desktop layouts rendered"
