@@ -37,6 +37,9 @@
 | 权限与沙箱 | 每个第三方 `.axp` 首次启动分配独立 UID（10000+，`/var/lib/aet/uids.db`），私有 HOME `/home/aether/.apps/<pkg>` (0700)；`aether.appinfo` 的 `permissions=` 在首次启动时弹 **Permission request** 对话框，允许后写入 `/var/lib/aet/permissions.db`；桌面长按应用 → **App info** 可逐项 Grant/Revoke，**Uninstall** 一键卸载 | 0.8.0；UID 规划见 `docs/UID-POLICY.md` |
 | 软件包安装程序 | 隐藏预装应用（`NoDisplay=true`，不在桌面显示）：`aurora-installer <package>`；显示文件信息 → 勾选同意 → Install → 成功/失败报告（失败写 `~/install-error.log`）；任何应用可调 `open_file(path)` 触发桌面 **Open with** 选择器 → Package Installer | 0.8.0 |
 | Bootloader 锁 | 默认 **LOCKED**（`/etc/aether/bootloader.conf` 带校验码）；「Bootloader」应用官方解锁保留全部数据；状态文件被第三方篡改 → 重启判定违规并擦除 `/home`、`/var/lib/aet`、`/var/cache/aet` 后恢复 LOCKED；控制中心状态行显示 BL 状态 | 0.8.0 |
+| Root Manager | 预装 **Root Manager**（`aurora-root`）：① 列出第三方应用并逐个 **Grant / Revoke** root（写入 `/var/lib/aet/permissions.db` 的 `<pkg>|root|1`，被授予的应用启动时不再降 UID 并带 `AETHER_ROOTED=1`）；② 模块管理 `/data/aether_modules/<id>/`（`module.prop` / `post-fs-data.sh` / `service.sh`，`disabled` 文件禁用，一键 **Install sample module**）；③ **Soft reboot**（aetherd `soft-reboot`：重载 desktop + shell，不重启内核）/ **Reboot** / **Power off** | 0.9.0 |
+| 模块系统 | `/data/aether_modules/<id>/`：`module.prop`（id/name/version）、`post-fs-data.sh`（开机早期同步执行）、`service.sh`（后台常驻，日志 `/var/log/modules.log`）、`disabled` 停用标记；`aetherd` 启动时由 `run_modules()` 加载，镜像自带样本模块 `rootfs/usr/share/aether/modules/sample` | 0.9.0 |
+| 自研浏览器 | 预装 **Aether Browser**（`aurora-browser`）：自研 HTML 解析与文本渲染引擎（不使用任何第三方浏览器内核）。地址栏（输入网址或搜索词，走 lite.duckduckgo）、后退/前进/刷新、`wget`/`curl` 抓取（CA 校验失败自动兜底）、标题/段落/列表/`<hr>`/`<img alt>`、`<a href>` 可点击、实体解码、跳过 `<script>/<style>`、键盘与滚动条翻页。v1 不含 CSS 布局、内嵌图片与 JS | 0.9.0 |
 | 应用商店 | Store 识别 `org.aether.*` 安装名（`hello` ↔ `org.aether.hello`），已安装显示 **Uninstall**，点一下即卸载 | 0.5.0 |
 | Android 应用 | `android/`（GitHub Actions 构建 APK） | 一个 APK 可启动 **Phone 手机版** 或 **Desktop 电脑版**界面，内置应用仓库（真实拉取索引 + sha256 校验 + 一键安装） |
 
@@ -68,7 +71,7 @@ aet install fib     # 远程拉包（sha256 校验 → AOT → 安装）
 git push  # 或 Actions 页面手动 Run workflow
 
 # 本地运行构建出的镜像（桌面版）
-qemu-system-x86_64 -m 512 -cdrom aether-linux-0.8.0-x86_64.iso
+qemu-system-x86_64 -m 512 -cdrom aether-linux-0.9.0-x86_64.iso
 
 # 手机版（或在 GRUB 菜单选择 "Phone mode"）
 qemu-system-x86_64 -m 512 -kernel out/vmlinuz -initrd out/initrd.cpio.gz \
@@ -106,4 +109,4 @@ scripts/    构建脚本（内核、busybox、tcc、rootfs、ISO、arm64）与�
 4. **系统区只读，用户包隔离**：`/system` 只读，`aet` 只能写 `/opt/aet`、`/var`、`/home`（SELinux 暂不启用，理由见 `docs/ROADMAP.md`）。
 5. **一切可复现**：全部在 GitHub Actions 从源码构建，产出 ISO、arm64 镜像、Android APK 与示例包。
 
-版本：**0.8.0 "Forge"** · 许可：Apache-2.0
+版本：**0.9.0 "Gale"** · 许可：Apache-2.0

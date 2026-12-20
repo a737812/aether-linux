@@ -159,6 +159,7 @@ static void setup_persist(void) {
     mkdir_p("/data/usr/share/applications", 0755);
     mkdir_p("/data/usr/share/aether/apps", 0755);
     mkdir_p("/data/opt", 0755);
+    mkdir_p("/data/aether_modules", 0755);
     if (fresh) {
         run_sh("cp -a /etc/aether/. /data/etc/aether/ 2>/dev/null");
         int f = open("/data/.aether_persist", O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -231,6 +232,47 @@ static void setup_home_perms(void) {
     chown("/home/aether", 2000, 2000);
     mkdir_p("/home/aether/.apps", 0755);
     chown("/home/aether/.apps", 2000, 2000);
+}
+
+/* ---------------- modules (/data/aether_modules/<id>/) ----------------
+ * module.prop (id/name/version/description) + optional post-fs-data.sh (sync)
+ * + optional service.sh (background). A "disabled" file disables the module. */
+static void run_modules(void) {
+    DIR *d = opendir("/data/aether_modules");
+    if (!d) return;
+    int loaded = 0;
+    struct dirent *de;
+    while ((de = readdir(d))) {
+        if (de->d_name[0] == '.') continue;
+        char dir[300];
+        snprintf(dir, sizeof(dir), "/data/aether_modules/%s", de->d_name);
+        char flag[340];
+        snprintf(flag, sizeof(flag), "%s/disabled", dir);
+        if (path_exists(flag)) { logmsg("module %s: disabled", de->d_name); continue; }
+        char sh[360], cmd[520];
+        snprintf(sh, sizeof(sh), "%s/post-fs-data.sh", dir);
+        if (path_exists(sh)) {
+            snprintf(cmd, sizeof(cmd), "sh '%s' >/dev/null 2>&1", sh);
+            run_sh(cmd);
+        }
+        snprintf(sh, sizeof(sh), "%s/service.sh", dir);
+        if (path_exists(sh)) {
+            pid_t p = fork();
+            if (p == 0) {
+                setsid();
+                int dn = open("/dev/null", O_RDONLY);
+                if (dn >= 0) { dup2(dn, 0); if (dn > 2) close(dn); }
+                int lg = open("/var/log/modules.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+                if (lg >= 0) { dup2(lg, 1); dup2(lg, 2); if (lg > 2) close(lg); }
+                execl("/bin/sh", "sh", sh, (char *)NULL);
+                _exit(127);
+            }
+        }
+        loaded++;
+        logmsg("module %s: loaded", de->d_name);
+    }
+    closedir(d);
+    if (!loaded) logmsg("modules: none active");
 }
 
 static void start_network(void) {
@@ -368,7 +410,7 @@ static void write_motd(void) {
     int desktop = (strcmp(g_runlevel, "desktop") == 0);
     char buf[640];
     snprintf(buf, sizeof(buf),
-        "\n  AETHER LINUX 0.8.0 \"Forge\"\n  ----------------------------\n"
+        "\n  AETHER LINUX 0.9.0 \"Gale\"\n  ----------------------------\n"
         "  %s\n"
         "  aetherctl status      init control\n"
         "  aet list              installed packages\n"
@@ -451,6 +493,13 @@ static void set_runlevel(const char *rl) {
     write_motd();
 }
 
+static void soft_reboot(void) {
+    logmsg("aetherd: soft reboot (restarting desktop layer, kernel stays up)");
+    kill_pid(&g_desktop_pid, SIGTERM);
+    kill_pid(&g_shell_pid, SIGTERM);
+    start_runlevel();
+}
+
 static void handle_client(int fd) {
     char buf[512];
     ssize_t n = read(fd, buf, sizeof(buf) - 1);
@@ -487,6 +536,9 @@ static void handle_client(int fd) {
             found = 1;
         }
         if (!found) snprintf(out, sizeof(out), "error: no such service '%s'\n", nm);
+    } else if (strcmp(buf, "soft-reboot") == 0) {
+        soft_reboot();
+        snprintf(out, sizeof(out), "ok soft-reboot\n");
     } else if (strcmp(buf, "bl-status") == 0) {
         snprintf(out, sizeof(out), "%s\n", g_bl_state);
     } else if (strcmp(buf, "unlock-bootloader") == 0) {
@@ -578,7 +630,7 @@ static void reap_children(void) {
 
 int main(int argc, char **argv) {
     if (argc > 1 && (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0)) {
-        printf("aetherd 0.8.0 (Aether Linux init)\n");
+        printf("aetherd 0.9.0 (Aether Linux init)\n");
         return 0;
     }
     int is_pid1 = (getpid() == 1);
@@ -600,9 +652,9 @@ int main(int argc, char **argv) {
             _exit(0);
         }
         waitpid(-1, NULL, 0);
-        logmsg("aetherd: Aether Linux 0.8.0 'Forge' booting (kernel init)");
+        logmsg("aetherd: Aether Linux 0.9.0 'Gale' booting (kernel init)");
     }
-    if (is_pid1) { setup_persist(); setup_system_ro(); setup_home_perms(); bl_init(); start_network(); }
+    if (is_pid1) { setup_persist(); setup_system_ro(); setup_home_perms(); bl_init(); run_modules(); start_network(); }
 
     detect_runlevel();
     logmsg("aetherd: runlevel=%s", g_runlevel);

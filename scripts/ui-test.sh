@@ -90,6 +90,13 @@ echo "[ui-test] desktop 1024x768 + Aether Store"
 run_desktop desktop-store AURORA_W=1024 AURORA_H=768 \
   AURORA_DEMO_APP="$BIN/aurora-store"
 
+echo "[ui-test] phone 480x854 Root Manager"
+run_desktop phone-root AURORA_W=480 AURORA_H=854 AURORA_MOBILE=1 AURORA_DEMO_APP="$BIN/aurora-root"
+
+echo "[ui-test] desktop 1024x768 Aether Browser (file:// page)"
+printf '<html><head><title>Test Page</title><script>var x=1;</script></head><body><h1>Hello</h1><p>Text <a href="/a.html">link</a></p></body></html>' > "$T/test.html"
+run_desktop desktop-browser AURORA_W=1024 AURORA_H=768 AURORA_DEMO_APP="$BIN/aurora-browser file://$T/test.html"
+
 mkdir -p "$OUT/screens"
 cp "$T/shots/phone-store.png" "$OUT/screens/store-phone.png" 2>/dev/null || true
 echo "UI TEST PASSED: phone + desktop layouts rendered"

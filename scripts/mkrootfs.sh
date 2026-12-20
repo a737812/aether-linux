@@ -31,7 +31,7 @@ install -m 0755 "$OUT/bin/aetherd" "$ROOTFS/sbin/aetherd"
 # by aetherd). /usr/bin only holds symlinks so packages installed by aet can never modify them.
 for b in aetherctl aet avm aot abcc abcasm aurora-desktop aurora-term aurora-files \
          aurora-store aurora-settings aurora-edit aurora-calc aurora-about \
-         aurora-installer aurora-bl; do
+         aurora-installer aurora-bl aurora-root aurora-browser; do
   install -m 0755 "$OUT/bin/$b" "$ROOTFS/system/bin/$b"
   ln -sf "/system/bin/$b" "$ROOTFS/usr/bin/$b"
 done
@@ -53,7 +53,23 @@ Comment=Bootloader lock status and official unlock (keeps data)
 Exec=/usr/bin/aurora-bl
 Categories=System;
 EOF
-echo "Aether Linux 0.8.0" > "$ROOTFS/system/VERSION"
+cat > "$ROOTFS/usr/share/applications/aurora-root.desktop" <<'DEOF'
+[Desktop Entry]
+Type=Application
+Name=Root Manager
+Comment=Grant root per app, manage modules, soft reboot / reboot / power off
+Exec=/usr/bin/aurora-root
+Categories=System;
+DEOF
+cat > "$ROOTFS/usr/share/applications/aurora-browser.desktop" <<'DEOF'
+[Desktop Entry]
+Type=Application
+Name=Aether Browser
+Comment=Self-developed browser for Aurora Desktop
+Exec=/usr/bin/aurora-browser
+Categories=Network;
+DEOF
+echo "Aether Linux 0.9.0" > "$ROOTFS/system/VERSION"
 ( cd "$ROOTFS/system/bin" && sha256sum * > "$ROOTFS/system/manifest.sha256" )
 ln -sf /sbin/aetherd "$ROOTFS/sbin/init"
 

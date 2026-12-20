@@ -5,7 +5,7 @@ BIN := $(BUILD)
 
 COMMON_UI := common/ui.c common/agp_client.c
 RUNTIME_SRC := runtime/avm.c runtime/abc.c runtime/aetrt.c runtime/agp_rt.c
-APPS := aurora-term aurora-files aurora-store aurora-settings aurora-edit aurora-calc aurora-about aurora-installer aurora-bl
+APPS := aurora-term aurora-files aurora-store aurora-settings aurora-edit aurora-calc aurora-about aurora-installer aurora-bl aurora-root aurora-browser
 
 all: $(BIN)/aetherd $(BIN)/aetherctl $(BIN)/aet $(BIN)/avm $(BIN)/aot $(BIN)/abcc $(BIN)/abcasm \
      $(BIN)/aurora-desktop $(foreach a,$(APPS),$(BIN)/$(a))
@@ -48,6 +48,10 @@ $(BIN)/aurora-installer: aurora/aurora-installer.c $(COMMON_UI) common/ui.h comm
 	$(CC) $(CFLAGS) -o $@ aurora/aurora-installer.c $(COMMON_UI)
 $(BIN)/aurora-bl: aurora/aurora-bl.c $(COMMON_UI) common/ui.h common/agp.h | $(BIN)
 	$(CC) $(CFLAGS) -o $@ aurora/aurora-bl.c $(COMMON_UI)
+$(BIN)/aurora-root: aurora/aurora-root.c $(COMMON_UI) common/ui.h common/agp.h | $(BIN)
+	$(CC) $(CFLAGS) -o $@ aurora/aurora-root.c $(COMMON_UI)
+$(BIN)/aurora-browser: aurora/aurora-browser.c $(COMMON_UI) common/ui.h common/agp.h | $(BIN)
+	$(CC) $(CFLAGS) -o $@ aurora/aurora-browser.c $(COMMON_UI)
 
 clean:
 	rm -rf $(BIN)

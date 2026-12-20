@@ -45,10 +45,10 @@
           }).join('\n\n');
         }
         return {
-          'welcome.txt': 'Welcome to Aether Linux 0.8.0 "Boreal".\n' +
+          'welcome.txt': 'Welcome to Aether Linux 0.9.0 "Gale".\n' +
             'This handheld runs the Aether runtime on top of Android.\n' +
             'Open the Repository app to install packages from the official or community sources.',
-          'aether-release': 'NAME="Aether Linux"\nVERSION="0.8.0"\nCODENAME="Boreal"\nID=aether\nPRETTY_NAME="Aether Linux 0.8.0 (Boreal)"',
+          'aether-release': 'NAME="Aether Linux"\nVERSION="0.9.0"\nCODENAME="Gale"\nID=aether\nPRETTY_NAME="Aether Linux 0.9.0 (Gale)"',
           'notes.txt': noteText || '(no notes yet - create one in the Notes app)'
         };
       }

@@ -1,0 +1,4 @@
+id=aether-sample
+name=Sample Module
+version=1.0
+description=Writes a boot marker and a heartbeat line to /var/log/modules.log

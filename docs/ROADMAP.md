@@ -29,7 +29,7 @@
 - [x] 修复：`aetherctl status` 字面量 `\n`、motd 按 runlevel 生成、`services.conf` 启用 syslog 服务并由 aetherd 监管重启、`os-release` 去掉非标准 `ID_LIKE`、应用安装后启动器自动刷新
 - [ ] **SELinux**：评估后默认不启用 —— 仍是单用户 root、initramfs 启动、无 libselinux/策略工具链，开启成本远高于收益；目前用「只读 /system + aet 只写用户区 + 权限最小化」达成同等隔离。等引入多用户/服务账户或应用权限沙箱时再启用（内核已可随时加 `CONFIG_SECURITY_SELINUX`）。
 
-## 0.8.0 "Forge"（当前）— 安全与应用平台
+## 0.8.0 "Forge" — 安全与应用平台
 
 - [x] UID 策略：1–999 系统预留 / 1000 `aether-core` / 2000 `aether`（普通用户）/ 10000+ 应用沙箱（`docs/UID-POLICY.md`）
 - [x] 应用沙箱：首次启动分配 UID（`/var/lib/aet/uids.db`），桌面 `setgid/setuid` 启动应用，私有 HOME `/home/aether/.apps/<pkg>`（0700）
@@ -70,7 +70,19 @@
 - [x] 截图快捷键：`F12` / `SysRq` → `/home/aether/Pictures/screenshot-YYYYMMDD-HHMMSS.bmp`
 - [x] Android 应用、arm64 构建、Aether Store、手机版等随 0.4.0 一并发版
 
-## 0.9 规划（未完成，按优先级）
+## 0.9.0 "Gale"（当前）— Root 与浏览器
+
+- [x] 预装 **Root Manager**（`aurora-root`）：第三方应用逐个 Grant / Revoke root（`permissions.db` 的 `<pkg>|root|1`）
+- [x] 授予 root 的应用在 `launch_raw` 中不再降权，设置 `AETHER_ROOTED=1`（`root_granted()` 支持 `*` 通配）
+- [x] 模块系统：`/data/aether_modules/<id>/`（`module.prop`、`post-fs-data.sh` 同步、`service.sh` 后台、`disabled`），`aetherd` 的 `run_modules()`，日志 `/var/log/modules.log`
+- [x] 样本模块 `/usr/share/aether/modules/sample`，Root Manager 一键安装；列表内 Enable / Disable 切换
+- [x] 电源操作：`aetherctl soft-reboot`（aetherd 杀 desktop/shell 后重新 `start_runlevel()`）、Reboot、Power off 均接入 Root Manager
+- [x] 自研浏览器 **Aether Browser**（`aurora-browser`）：地址栏 + 后退/前进/刷新 + `wget`/`curl` 抓取 + 自研 HTML 解析（标题/段落/列表/链接/图片占位/实体/`<hr>`）+ 点击链接 + 滚动
+- [ ] 浏览器后续：CSS 基础样式、表单输入、Cookie/本地存储、图片解码显示、JS 引擎（独立 AetherRT 脚本层）
+- [ ] Firefox 移植：结论为不可行（目标环境无 GTK/X11/Wayland、无 Rust 工具链，体量超出镜像承载），改为自研浏览器
+- [ ] 应用文件夹（长按拖动合并）仍延后（0.8 遗留）
+
+## 0.10 规划（未完成，按优先级）
 
 - [ ] 应用文件夹：长按拖动应用合并成文件夹，点击打开文件夹
 - [ ] 根盘 + overlay 全盘持久化（当前仍为关键目录绑定）

@@ -549,6 +549,9 @@ static int perm_granted(const char *pkg, const char *perm) {
     fclose(f);
     return ok;
 }
+static int root_granted(const char *pkg) {
+    return perm_granted(pkg, "root") || perm_granted("*", "root");
+}
 static void perm_grant(const char *pkg, const char *perm) {
     if (perm_granted(pkg, perm)) return;
     FILE *f = fopen("/var/lib/aet/permissions.db", "a");
@@ -598,9 +601,12 @@ static int app_perms(const char *pkg, char perms[][24], int max) {
 }
 
 static void launch_raw(const char *exec, const char *pkg) {
-    int uid = 0;
+    int uid = 0, rooted = 0;
     char apphome[180] = "/home/aether";
     if (pkg && *pkg) {
+        if (root_granted(pkg)) {
+            rooted = 1; /* root access granted by the Root Manager: stay root, no sandbox UID */
+        } else {
         uid = pkg_uid(pkg);
         int safe = 1;
         for (const char *q = pkg; *q; q++)
@@ -615,6 +621,7 @@ static void launch_raw(const char *exec, const char *pkg) {
             uid = 0;
             snprintf(apphome, sizeof(apphome), "/home/aether");
         }
+        }
     }
     pid_t pid = fork();
     if (pid == 0) {
@@ -627,6 +634,7 @@ static void launch_raw(const char *exec, const char *pkg) {
         setenv("USER", (uid > 0) ? pkg : "aether", 1);
         setenv("PATH", "/usr/local/bin:/usr/bin:/bin:/sbin:/usr/sbin", 1);
         setenv("LANG", "C.UTF-8", 1);
+        if (rooted) setenv("AETHER_ROOTED", "1", 1);
         if (uid > 0) {
             /* per-app sandbox UID (10000+): cannot touch other apps' data or system files */
             if (setgid(uid) != 0) fprintf(stderr, "aurora-desktop: setgid(%s=%d) failed\n", pkg, uid);
