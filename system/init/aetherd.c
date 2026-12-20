@@ -269,6 +269,9 @@ static void grant_display_access(void) {
     chmod("/dev/fb0", 0666);
     chmod("/dev/dri/card0", 0666);
     chmod("/dev/dri/card1", 0666);
+    chmod("/dev/console", 0666);
+    chmod("/dev/tty0", 0666);
+    chmod("/dev/tty1", 0666);
     chmod("/run", 0777);
     chmod("/tmp", 0777);
     chown("/run", 0, 0);
