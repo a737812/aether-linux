@@ -34,7 +34,7 @@ for b in aetherctl aet avm aot abcc abcasm aurora-desktop aurora-term aurora-fil
   install -m 0755 "$OUT/bin/$b" "$ROOTFS/system/bin/$b"
   ln -sf "/system/bin/$b" "$ROOTFS/usr/bin/$b"
 done
-echo "Aether Linux 0.5.0" > "$ROOTFS/system/VERSION"
+echo "Aether Linux 0.6.0" > "$ROOTFS/system/VERSION"
 ( cd "$ROOTFS/system/bin" && sha256sum * > "$ROOTFS/system/manifest.sha256" )
 ln -sf /sbin/aetherd "$ROOTFS/sbin/init"
 

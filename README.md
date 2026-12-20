@@ -31,7 +31,7 @@
 | HTTPS | 镜像内置 `/etc/ssl/certs/ca-certificates.crt`；`aet` 用 CA 校验证书，校验失败时兜底重试（下载后仍强制 sha256 校验） | 0.4.0 修复：0.2/0.3 缺 CA 根证书导致 `aet update` 全部 failed to fetch |
 | 设置 | **aurora-settings**：显示亮度（软件调光滑块 + 预设）、外观（6 套壁纸 + 6 种强调色）、导航方式（三键/手势/两者/关闭）、一键系统更新（检查 + 安装 + 日志）、关于 | 设置保存在 `/etc/aether/desktop.conf`，桌面 0.7 秒内热生效 |
 | 其它 | `aet upgrade` / `aet upgrade --all`、`aet init <name>` 开发者脚手架、`F12`/`SysRq` 截图到 `~/Pictures/*.bmp` | 0.4.0 |
-| 快捷设置 | 点击（手机版）状态栏时间 /（桌面版）面板时钟 → 快捷设置卡片：亮度滑块、壁纸切换、导航切换、截图、设置、重启、关机 | 0.5.0；带 toast 通知（截图完成等） |
+| 控制中心 | 点击（手机版）状态栏时间 /（桌面版）面板时钟 → 控制中心：亮度滑块、8 个快捷磁贴（亮度预设/壁纸/导航/勿扰/截图/设置/重启/关机）、通知历史 + Clear、网络与运行时间状态行 | 0.6.0；勿扰模式下通知只入历史不弹 toast |
 | 应用持久化 | 持久化盘同时绑定 `/usr/share/applications`、`/usr/share/aether/apps`、`/opt`，安装的第三方应用重启后图标与文件不丢 | 0.5.0 修复 |
 | 应用商店 | Store 识别 `org.aether.*` 安装名（`hello` ↔ `org.aether.hello`），已安装显示 **Uninstall**，点一下即卸载 | 0.5.0 |
 | Android 应用 | `android/`（GitHub Actions 构建 APK） | 一个 APK 可启动 **Phone 手机版** 或 **Desktop 电脑版**界面，内置应用仓库（真实拉取索引 + sha256 校验 + 一键安装） |
@@ -64,7 +64,7 @@ aet install fib     # 远程拉包（sha256 校验 → AOT → 安装）
 git push  # 或 Actions 页面手动 Run workflow
 
 # 本地运行构建出的镜像（桌面版）
-qemu-system-x86_64 -m 512 -cdrom aether-linux-0.5.0-x86_64.iso
+qemu-system-x86_64 -m 512 -cdrom aether-linux-0.6.0-x86_64.iso
 
 # 手机版（或在 GRUB 菜单选择 "Phone mode"）
 qemu-system-x86_64 -m 512 -kernel out/vmlinuz -initrd out/initrd.cpio.gz \
@@ -102,4 +102,4 @@ scripts/    构建脚本（内核、busybox、tcc、rootfs、ISO、arm64）与�
 4. **系统区只读，用户包隔离**：`/system` 只读，`aet` 只能写 `/opt/aet`、`/var`、`/home`（SELinux 暂不启用，理由见 `docs/ROADMAP.md`）。
 5. **一切可复现**：全部在 GitHub Actions 从源码构建，产出 ISO、arm64 镜像、Android APK 与示例包。
 
-版本：**0.5.0 "Cascade"** · 许可：Apache-2.0
+版本：**0.6.0 "Dawn"** · 许可：Apache-2.0

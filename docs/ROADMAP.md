@@ -29,7 +29,16 @@
 - [x] 修复：`aetherctl status` 字面量 `\n`、motd 按 runlevel 生成、`services.conf` 启用 syslog 服务并由 aetherd 监管重启、`os-release` 去掉非标准 `ID_LIKE`、应用安装后启动器自动刷新
 - [ ] **SELinux**：评估后默认不启用 —— 仍是单用户 root、initramfs 启动、无 libselinux/策略工具链，开启成本远高于收益；目前用「只读 /system + aet 只写用户区 + 权限最小化」达成同等隔离。等引入多用户/服务账户或应用权限沙箱时再启用（内核已可随时加 `CONFIG_SECURITY_SELINUX`）。
 
-## 0.5.0 "Cascade"（当前）
+## 0.6.0 "Dawn"（当前）
+
+- [x] **控制中心（Control Center）**：桌面点面板右侧时钟 / 手机版点状态栏右侧时间打开：
+  - 亮���滑块 + `−`/`+`
+  - 8 个快捷磁贴：Brightness 预设循环、Wallpaper 循环、Navigation 循环、Do Not Disturb 开关、Screenshot、Settings、Reboot、Power off
+  - 通知历史（最近 8 条，含截图/壁纸/更新等通知）+ Clear 一键清空；勿扰模式下只入历史不弹 toast
+  - 底部状态行：网络接口与 IPv4（getifaddrs）+ 运行时间
+- [x] toast 通知中心化：所有通知写入历史队列，控制中心展示
+
+## 0.5.0 "Cascade"
 
 - [x] **快捷设置 + 通知（toast）**：桌面点击面板时钟 / 手机版点击状态栏时间打开卡片：亮度滑块与 ±、壁纸切换、导航方式切换、截图、设置、重启、关机；截图等操作弹出 toast 通知
 - [x] **应用持久化补全**：持久化盘绑定 `/usr/share/applications`、`/usr/share/aether/apps`、`/opt`（首次自动从镜像播种，兼容 0.2-0.4 旧盘）——修复第三方应用重启后图标/文件丢失
@@ -45,7 +54,7 @@
 - [x] 截图快捷键：`F12` / `SysRq` → `/home/aether/Pictures/screenshot-YYYYMMDD-HHMMSS.bmp`
 - [x] Android 应用、arm64 构建、Aether Store、手机版等随 0.4.0 一并发版
 
-## 0.6 规划（未完成，按优先级）
+## 0.7 规划（未完成，按优先级）
 
 - [ ] 根盘 + overlay 全盘持久化（当前仍为关键目录绑定）
 - [ ] `aurora-login` 登录管理器与多用户切换

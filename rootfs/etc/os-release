@@ -1,9 +1,9 @@
 NAME="Aether Linux"
 ID=aether
-VERSION_ID="0.5.0"
-VERSION="0.5.0 (Cascade)"
-VERSION_CODENAME=cascade
-PRETTY_NAME="Aether Linux 0.5.0 (Cascade)"
+VERSION_ID="0.6.0"
+VERSION="0.6.0 (Dawn)"
+VERSION_CODENAME=dawn
+PRETTY_NAME="Aether Linux 0.6.0 (Dawn)"
 HOME_URL="https://github.com/a737812/aether-linux"
 SUPPORT_URL="https://github.com/a737812/aether-linux/issues"
 BUG_REPORT_URL="https://github.com/a737812/aether-linux/issues"
