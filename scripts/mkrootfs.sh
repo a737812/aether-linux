@@ -31,7 +31,7 @@ install -m 0755 "$OUT/bin/aetherd" "$ROOTFS/sbin/aetherd"
 # by aetherd). /usr/bin only holds symlinks so packages installed by aet can never modify them.
 for b in aetherctl aet avm aot abcc abcasm aurora-desktop aurora-term aurora-files \
          aurora-store aurora-settings aurora-edit aurora-calc aurora-about \
-         aurora-installer aurora-bl aurora-root aurora-browser; do
+         aurora-installer aurora-bl aurora-root aurora-browser aurora-login aurora-logs; do
   install -m 0755 "$OUT/bin/$b" "$ROOTFS/system/bin/$b"
   ln -sf "/system/bin/$b" "$ROOTFS/usr/bin/$b"
 done
@@ -69,7 +69,26 @@ Comment=Self-developed browser for Aurora Desktop
 Exec=/usr/bin/aurora-browser
 Categories=Network;
 DEOF
-echo "Aether Linux 1.1.0" > "$ROOTFS/system/VERSION"
+cat > "$ROOTFS/usr/share/applications/aurora-logs.desktop" <<'DEOF'
+[Desktop Entry]
+Type=Application
+Name=Logs
+Comment=System log viewer (/var/log)
+Exec=/usr/bin/aurora-logs
+Categories=System;
+DEOF
+mkdir -p "$ROOTFS/etc/aether"
+cat > "$ROOTFS/etc/aether/users.conf" <<'DEOF'
+# Aether Linux users: name:uid:fullname
+aether:2000:Aether
+hacker:2001:Hacker
+guest:2002:Guest
+DEOF
+if [ ! -f "$ROOTFS/etc/aether/repo.key" ]; then
+  echo "aether-repo-key-v1" > "$ROOTFS/etc/aether/repo.key"
+  chmod 0600 "$ROOTFS/etc/aether/repo.key"
+fi
+echo "Aether Linux 2.0.0" > "$ROOTFS/system/VERSION"
 ( cd "$ROOTFS/system/bin" && sha256sum * > "$ROOTFS/system/manifest.sha256" )
 ln -sf /sbin/aetherd "$ROOTFS/sbin/init"
 

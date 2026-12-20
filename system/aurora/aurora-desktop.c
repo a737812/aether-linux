@@ -28,6 +28,11 @@
 #include <linux/input.h>
 #include "../common/agp.h"
 #include "../common/font8x16.h"
+#include "../common/drm_min.h"
+static int drm_fd = -1;
+static unsigned int drm_fb_id = 0, drm_crtc_id = 0, drm_conn_id = 0;
+static unsigned char *drm_map = NULL;
+static int try_drm_display(void);
 
 #define TITLE_H 24
 #define PANEL_H 40
@@ -167,6 +172,16 @@ static void tile_rect(int i, int *x, int *y, int *w, int *h);
 static void draw_folder_view(unsigned int *s);
 static int folder_click(int x, int y);
 static void merge_folder(int a_tile, int b_tile);
+static int renaming = 0;
+static char rename_buf[24];
+static int rec_on = 0, rec_frame = 0;
+static char rec_dir[200];
+static long long rec_last = 0;
+static int flp_armed = 0, flp_mem = -1, flp_moved = 0, flp_x0 = 0, flp_y0 = 0;
+static long long flp_t0 = 0;
+static int folder_app_at(int x, int y);
+static void rec_toggle(void);
+static void rec_tick(void);
 
 static void desk_conf_set(const char *key, const char *val) {
     const char *p = getenv("AETHER_DESKTOP_CONF");
@@ -840,7 +855,13 @@ static void draw_folder_view(unsigned int *s) {
     fill_rect(s, SW, SH, bx, by + bh - 1, bw, 1, C_BLUE);
     fill_rect(s, SW, SH, bx, by, 1, bh, C_BLUE);
     fill_rect(s, SW, SH, bx + bw - 1, by, 1, bh, C_BLUE);
-    text_draw(s, SW, SH, bx + 14, by + 12, C_CYAN, folder_name[folder_open][0] ? folder_name[folder_open] : "Folder");
+    if (renaming) {
+        char rb[40];
+        snprintf(rb, sizeof(rb), "Rename: %s_", rename_buf);
+        text_draw(s, SW, SH, bx + 14, by + 12, C_CYAN, rb);
+    } else {
+        text_draw(s, SW, SH, bx + 14, by + 12, C_CYAN, folder_name[folder_open][0] ? folder_name[folder_open] : "Folder");
+    }
     char cnt[32]; snprintf(cnt, sizeof(cnt), "%d apps", folder_mcnt);
     text_draw(s, SW, SH, bx + bw - 14 - text_w(cnt), by + 12, C_MUTED, cnt);
     int cols = (SW < 560) ? 2 : 3;
@@ -867,15 +888,39 @@ static void draw_folder_view(unsigned int *s) {
     }
     fill_rect(s, SW, SH, bx + 14, by + bh - 32, 92, 24, 0x5a2536);
     text_draw(s, SW, SH, bx + 26, by + bh - 28, C_TEXT, "Ungroup");
+    fill_rect(s, SW, SH, bx + bw / 2 - 46, by + bh - 32, 92, 24, 0x22305f);
+    text_draw(s, SW, SH, bx + bw / 2 - 34, by + bh - 28, C_TEXT, "Rename");
     fill_rect(s, SW, SH, bx + bw - 106, by + bh - 32, 92, 24, 0x22305f);
     text_draw(s, SW, SH, bx + bw - 94, by + bh - 28, C_TEXT, "Close");
+}
+static int folder_app_at(int x, int y) {
+    if (folder_open < 0) return -1;
+    int bx, by, bw, bh;
+    folder_view_geom(&bx, &by, &bw, &bh);
+    int cols = (SW < 560) ? 2 : 3;
+    int tw = (SW < 560) ? 104 : 118;
+    int th = tw + 16;
+    int gap = 10;
+    for (int i = 0; i < folder_mcnt; i++) {
+        int tx = bx + 14 + (i % cols) * (tw + gap);
+        int ty = by + 42 + (i / cols) * (th + gap);
+        if (ty + th > by + bh - 44) break;
+        if (x >= tx && x < tx + tw && y >= ty && y < ty + th) return i;
+    }
+    return -1;
 }
 static int folder_click(int x, int y) {
     if (folder_open < 0) return 0;
     int bx, by, bw, bh;
     folder_view_geom(&bx, &by, &bw, &bh);
     if (x < bx || x >= bx + bw || y < by || y >= by + bh) { folder_open = -1; return 1; }
+    if (renaming) return 1;
     if (y >= by + bh - 36 && y < by + bh - 4) {
+        if (x >= bx + bw / 2 - 50 && x < bx + bw / 2 + 50) { /* Rename */
+            renaming = 1;
+            snprintf(rename_buf, sizeof(rename_buf), "%s", folder_name[folder_open][0] ? folder_name[folder_open] : "Folder");
+            return 1;
+        }
         if (x >= bx + 10 && x < bx + 110) { /* Ungroup */
             for (int i = 0; i < napps; i++) if (app_folder[i] == folder_open) app_folder[i] = -1;
             folder_used[folder_open] = 0;
@@ -994,6 +1039,7 @@ static int key2ascii(unsigned short code, int shift) {
     case KEY_SYSRQ: return 1010;
     case KEY_PRINT: return 1010;
     case KEY_F12: return 1010;
+    case KEY_F11: return 1011;
     default: return 0;
     }
 }
@@ -1046,6 +1092,25 @@ static void take_screenshot(void) {
 static void key_press(int ch) {
     if (locked) { if (ch == AGP_KEY_ENTER || ch == ' ' || ch == AGP_KEY_ESC) locked = 0; return; }
     if (ch == 1010) { take_screenshot(); return; }
+    if (ch == 1011) { rec_toggle(); return; }
+    if (launcher_open && folder_open >= 0 && renaming) {
+        if (ch == AGP_KEY_ESC) { renaming = 0; }
+        else if (ch == AGP_KEY_ENTER) {
+            size_t l = strlen(rename_buf);
+            while (l > 0 && rename_buf[l - 1] == ' ') rename_buf[--l] = 0;
+            snprintf(folder_name[folder_open], sizeof(folder_name[folder_open]), "%s", rename_buf[0] ? rename_buf : "Folder");
+            renaming = 0;
+            folders_save();
+            notify("Folder renamed");
+        } else if (ch == AGP_KEY_BACKSPACE) {
+            size_t l = strlen(rename_buf);
+            if (l > 0) rename_buf[l - 1] = 0;
+        } else if (ch >= 32 && ch < 127) {
+            size_t l = strlen(rename_buf);
+            if (l < sizeof(rename_buf) - 2) { rename_buf[l] = (char)ch; rename_buf[l + 1] = 0; }
+        }
+        return;
+    }
     if (launcher_open) {
         if (ch == AGP_KEY_ESC) { if (folder_open >= 0) folder_open = -1; else launcher_open = 0; }
         return;
@@ -1064,6 +1129,12 @@ static void mouse_event(int type, int button) {
             if (dx < 0) dx = -dx;
             if (dy < 0) dy = -dy;
             if (dx + dy > 14) lp_moved = 1;
+        }
+        if (flp_armed && !flp_moved) {
+            int dx = mx - flp_x0, dy = my - flp_y0;
+            if (dx < 0) dx = -dx;
+            if (dy < 0) dy = -dy;
+            if (dx + dy > 14) flp_moved = 1;
         }
         if (mobile && gdown) {
             if (nav_gesture && !gesture_fired) {
@@ -1145,7 +1216,16 @@ static void mouse_event(int type, int button) {
             }
         }
         if (launcher_open) {
-            if (folder_open >= 0) { folder_click(mx, my); return; }
+            if (folder_open >= 0) {
+                if (renaming) return;
+                int fi = folder_app_at(mx, my);
+                if (fi >= 0) {
+                    flp_armed = 1; flp_mem = fi; flp_moved = 0; flp_x0 = mx; flp_y0 = my; flp_t0 = now_ms();
+                    return;
+                }
+                folder_click(mx, my);
+                return;
+            }
             int ti = tile_at(mx, my);
             if (ti >= 0) {
                 /* press-and-hold opens the app menu; drag onto another tile = folder; release = tap */
@@ -1205,6 +1285,25 @@ static void mouse_event(int type, int button) {
             }
         }
     } else if (type == 2) { /* up */
+        if (flp_armed) {
+            int fi = flp_mem, moved = flp_moved;
+            long long dur = now_ms() - flp_t0;
+            flp_armed = 0;
+            if (!moved && folder_open >= 0 && fi >= 0 && fi < folder_mcnt) {
+                if (dur >= 550) {
+                    int ai = folder_mem[fi];
+                    if (ai >= 0 && ai < napps) {
+                        app_folder[ai] = -1;
+                        folders_save();
+                        build_tiles();
+                        notify("Removed from folder");
+                    }
+                } else {
+                    folder_click(mx, my);
+                }
+            }
+            return;
+        }
         if (lp_armed) {
             int idx = lp_idx, moved = lp_moved;
             lp_armed = 0;
@@ -1955,6 +2054,37 @@ static int osk_click(int x, int y) {
     return 1;
 }
 
+static void rec_toggle(void) {
+    if (rec_on) { rec_on = 0; notify("Recording stopped"); return; }
+    const char *home = getenv("HOME");
+    if (!home || !*home) home = "/home/aether";
+    time_t now = time(NULL);
+    snprintf(rec_dir, sizeof(rec_dir), "%s/Videos/aether-rec-%ld", home, (long)now);
+    char cmd[300];
+    snprintf(cmd, sizeof(cmd), "mkdir -p '%s' 2>/dev/null", rec_dir);
+    int r = system(cmd); (void)r;
+    rec_frame = 0; rec_last = 0; rec_on = 1;
+    notify("Recording started (F11 to stop) -> ~/Videos");
+}
+static void rec_tick(void) {
+    if (!rec_on) return;
+    long long now = now_ms();
+    if (now - rec_last < 250) return;
+    if (rec_frame >= 600) { rec_on = 0; notify("Recording complete (600 frames)"); return; }
+    rec_last = now;
+    char p[300];
+    snprintf(p, sizeof(p), "%s/f%05d.ppm", rec_dir, rec_frame++);
+    FILE *f = fopen(p, "wb");
+    if (!f) { rec_on = 0; return; }
+    fprintf(f, "P6\n%d %d\n255\n", SW, SH);
+    for (int i = 0; i < SW * SH; i++) {
+        unsigned int c = screen[i];
+        unsigned char rgb[3] = { (unsigned char)(c >> 16), (unsigned char)(c >> 8), (unsigned char)c };
+        fwrite(rgb, 1, 3, f);
+    }
+    fclose(f);
+}
+
 static void render(void) {
     memcpy(screen, bg, (size_t)SW * SH * 4);
     if (launcher_open) {
@@ -2114,6 +2244,12 @@ static void present(void) {
                 d[(long)y * stride + x] = (unsigned short)((r << 11) | (g << 5) | b);
             }
     }
+    if (drm_fd >= 0) {
+        struct aether_drm_mode_fb_dirty_cmd df;
+        memset(&df, 0, sizeof(df));
+        df.fb_id = drm_fb_id;
+        ioctl(drm_fd, AETHER_DRM_IOCTL_MODE_DIRTYFB, &df);
+    }
 }
 
 static void write_ppm(const char *path) {
@@ -2130,6 +2266,97 @@ static void write_ppm(const char *path) {
 }
 
 /* ---------------- setup ---------------- */
+/* ---------------- DRM/KMS backend (dumb buffer, no libdrm) ---------------- */
+static int try_drm_display(void) {
+    static const char *paths[] = { "/dev/dri/card0", "/dev/dri/card1", NULL };
+    for (int pi = 0; paths[pi]; pi++) {
+        int fd = open(paths[pi], O_RDWR | O_CLOEXEC);
+        if (fd < 0) continue;
+        struct aether_drm_mode_card_res res;
+        memset(&res, 0, sizeof(res));
+        if (ioctl(fd, AETHER_DRM_IOCTL_MODE_GETRESOURCES, &res) < 0) { close(fd); continue; }
+        if (res.count_connectors == 0 || res.count_crtcs == 0 || res.count_connectors > 32 || res.count_crtcs > 32) { close(fd); continue; }
+        uint32_t conns[32], crtcs[32], encs[32], fbs[32];
+        memset(&res, 0, sizeof(res));
+        res.connector_id_ptr = (uint64_t)(uintptr_t)conns;
+        res.crtc_id_ptr = (uint64_t)(uintptr_t)crtcs;
+        res.encoder_id_ptr = (uint64_t)(uintptr_t)encs;
+        res.fb_id_ptr = (uint64_t)(uintptr_t)fbs;
+        res.count_connectors = 32; res.count_crtcs = 32; res.count_encoders = 32; res.count_fbs = 32;
+        if (ioctl(fd, AETHER_DRM_IOCTL_MODE_GETRESOURCES, &res) < 0) { close(fd); continue; }
+        int found = 0;
+        struct aether_drm_mode_modeinfo chosen;
+        memset(&chosen, 0, sizeof(chosen));
+        uint32_t chosen_conn = 0, chosen_enc = 0;
+        for (uint32_t ci = 0; ci < res.count_connectors && ci < 32 && !found; ci++) {
+            struct aether_drm_mode_get_connector c;
+            memset(&c, 0, sizeof(c));
+            c.connector_id = conns[ci];
+            if (ioctl(fd, AETHER_DRM_IOCTL_MODE_GETCONNECTOR, &c) < 0) continue;
+            if (c.connection != AETHER_DRM_MODE_CONNECTED || c.count_modes == 0 || c.count_modes > 128) continue;
+            struct aether_drm_mode_modeinfo modes[128];
+            struct aether_drm_mode_get_connector c2;
+            memset(&c2, 0, sizeof(c2));
+            c2.connector_id = conns[ci];
+            c2.modes_ptr = (uint64_t)(uintptr_t)modes;
+            c2.count_modes = c.count_modes > 128 ? 128 : c.count_modes;
+            if (ioctl(fd, AETHER_DRM_IOCTL_MODE_GETCONNECTOR, &c2) < 0) continue;
+            int pick = 0;
+            for (uint32_t mi = 0; mi < c2.count_modes && mi < 128; mi++) {
+                if (modes[mi].flags & AETHER_DRM_MODE_TYPE_PREFERRED) { pick = (int)mi; break; }
+                if (modes[mi].hdisplay == 1024 && modes[mi].vdisplay == 768) pick = (int)mi;
+            }
+            chosen = modes[pick];
+            chosen_conn = conns[ci];
+            chosen_enc = c2.encoder_id;
+            found = 1;
+        }
+        if (!found) { close(fd); continue; }
+        uint32_t crtc = 0;
+        if (chosen_enc) {
+            struct aether_drm_mode_get_encoder e;
+            memset(&e, 0, sizeof(e));
+            e.encoder_id = chosen_enc;
+            if (ioctl(fd, AETHER_DRM_IOCTL_MODE_GETENCODER, &e) == 0 && e.crtc_id) crtc = e.crtc_id;
+        }
+        if (!crtc && res.count_crtcs > 0) crtc = crtcs[0];
+        struct aether_drm_mode_create_dumb cd;
+        memset(&cd, 0, sizeof(cd));
+        cd.width = chosen.hdisplay; cd.height = chosen.vdisplay; cd.bpp = 32;
+        if (ioctl(fd, AETHER_DRM_IOCTL_MODE_CREATE_DUMB, &cd) < 0) { close(fd); continue; }
+        struct aether_drm_mode_map_dumb md;
+        memset(&md, 0, sizeof(md));
+        md.handle = cd.handle;
+        if (ioctl(fd, AETHER_DRM_IOCTL_MODE_MAP_DUMB, &md) < 0) { close(fd); continue; }
+        void *map = mmap(NULL, cd.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, (off_t)md.offset);
+        if (map == MAP_FAILED) { close(fd); continue; }
+        struct aether_drm_mode_fb_cmd fb;
+        memset(&fb, 0, sizeof(fb));
+        fb.width = cd.width; fb.height = cd.height; fb.pitch = cd.pitch; fb.bpp = 32; fb.depth = 24; fb.handle = cd.handle;
+        if (ioctl(fd, AETHER_DRM_IOCTL_MODE_ADDFB, &fb) < 0) { munmap(map, cd.size); close(fd); continue; }
+        struct aether_drm_mode_crtc crtc_req;
+        memset(&crtc_req, 0, sizeof(crtc_req));
+        crtc_req.crtc_id = crtc;
+        crtc_req.fb_id = fb.fb_id;
+        crtc_req.x = 0; crtc_req.y = 0;
+        crtc_req.set_connectors_ptr = (uint64_t)(uintptr_t)&chosen_conn;
+        crtc_req.count_connectors = 1;
+        crtc_req.mode_valid = 1;
+        crtc_req.mode = chosen;
+        if (ioctl(fd, AETHER_DRM_IOCTL_MODE_SETCRTC, &crtc_req) < 0) { munmap(map, cd.size); close(fd); continue; }
+        drm_fd = fd;
+        drm_fb_id = fb.fb_id;
+        drm_crtc_id = crtc;
+        drm_conn_id = chosen_conn;
+        drm_map = (unsigned char *)map;
+        SW = (int)cd.width; SH = (int)cd.height;
+        fb_bpp = 32; fb_line = (int)cd.pitch; fb_size = (int)cd.size;
+        fbmem = drm_map;
+        return 1;
+    }
+    return 0;
+}
+
 static void setup_display(void) {
     const char *fke = getenv("AURORA_FAKE");
     fake = (fke && *fke && strcmp(fke, "0") != 0) ? 1 : 0;
@@ -2138,6 +2365,11 @@ static void setup_display(void) {
         if (w) SW = atoi(w);
         if (h) SH = atoi(h);
         screen = (unsigned int *)malloc((size_t)SW * SH * 4);
+        return;
+    }
+    if (!getenv("AURORA_FBDEV") && try_drm_display()) {
+        screen = (unsigned int *)malloc((size_t)SW * SH * 4);
+        fprintf(stderr, "aurora-desktop: drm/kms %dx%d 32bpp pitch=%d (card fd %d)\n", SW, SH, fb_line, drm_fd);
         return;
     }
     fbfd = open("/dev/fb0", O_RDWR);
@@ -2344,6 +2576,7 @@ int main(void) {
             lp_armed = 0; dirty = 1;
         }
         if (dirty) { render(); present(); }
+        if (rec_on && now_ms() - rec_last >= 250) { render(); present(); rec_tick(); }
         frame++;
         if (demo_mode) {
             if (!demo_launched && frame == 10) {

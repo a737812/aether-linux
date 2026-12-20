@@ -171,6 +171,43 @@ static void setup_persist(void) {
         run_sh("cp -a /usr/share/applications/. /data/usr/share/applications/ 2>/dev/null");
     if (!dir_has_entries("/data/usr/share/aether/apps"))
         run_sh("cp -a /usr/share/aether/apps/. /data/usr/share/aether/apps/ 2>/dev/null");
+    /* 2.0: whole-root overlay persistence. /data/ovl/lower keeps a copy of the image
+     * directories as the read-only lower layer, /data/ovl/upper receives every change,
+     * /data/ovl/work is scratch. If the kernel refuses overlayfs we fall back to the
+     * per-directory bind mounts used since 0.2. */
+    static const char *ovldirs[] = { "etc", "usr", "opt", "root", "home", "var", NULL };
+    run_sh("mkdir -p /data/ovl/lower /data/ovl/upper /data/ovl/work");
+    int ovl_mounted = 0, ovl_ok = 1;
+    for (int i = 0; ovldirs[i]; i++) {
+        char low[128], up[128], wk[128], mnt[128], opt[420], cp[320];
+        snprintf(low, sizeof(low), "/data/ovl/lower/%s", ovldirs[i]);
+        snprintf(up, sizeof(up), "/data/ovl/upper/%s", ovldirs[i]);
+        snprintf(wk, sizeof(wk), "/data/ovl/work/%s", ovldirs[i]);
+        snprintf(mnt, sizeof(mnt), "/%s", ovldirs[i]);
+        mkdir_p(low, 0755); mkdir_p(up, 0755); mkdir_p(wk, 0755);
+        if (!dir_has_entries(low)) {
+            snprintf(cp, sizeof(cp), "cp -a /%s/. %s/ 2>/dev/null", ovldirs[i], low);
+            run_sh(cp);
+        }
+        snprintf(opt, sizeof(opt), "lowerdir=%s,upperdir=%s,workdir=%s", low, up, wk);
+        if (mount("overlay", mnt, "overlay", 0, opt) != 0) {
+            logmsg("aetherd: overlay mount on /%s failed: %s", ovldirs[i], strerror(errno));
+            ovl_ok = 0;
+            break;
+        }
+        ovl_mounted++;
+    }
+    if (ovl_ok) {
+        mkdir_p("/home/aether", 0755);
+        logmsg("aetherd: persistent storage on %s mounted at /data (%s), overlay persistence ACTIVE (%d dirs)", dev, fresh ? "fresh" : "existing", ovl_mounted);
+        sync();
+        return;
+    }
+    for (int i = ovl_mounted - 1; i >= 0; i--) {
+        char mnt[32];
+        snprintf(mnt, sizeof(mnt), "/%s", ovldirs[i]);
+        umount(mnt);
+    }
     bind_persist("/etc/aether");
     bind_persist("/var/lib/aet");
     bind_persist("/var/cache/aet");
@@ -178,7 +215,7 @@ static void setup_persist(void) {
     bind_persist("/usr/share/applications");
     bind_persist("/usr/share/aether/apps");
     bind_persist("/opt");
-    logmsg("aetherd: persistent storage on %s mounted at /data (%s)", dev, fresh ? "fresh" : "existing");
+    logmsg("aetherd: persistent storage on %s mounted at /data (%s), bind mode", dev, fresh ? "fresh" : "existing");
     sync();
 }
 
@@ -218,7 +255,7 @@ static void bl_init(void) {
     snprintf(want, sizeof(want), "%08x", bl_checksum(state));
     if (!state[0] || strcmp(check, want) != 0 || (strcmp(state, "locked") && strcmp(state, "unlocked"))) {
         logmsg("bootloader: TAMPER DETECTED — third-party unlock state is invalid; wiping user data");
-        run_sh("rm -rf /data/home/* /data/var/lib/aet/* /data/var/cache/aet/* 2>/dev/null");
+        run_sh("rm -rf /data/home/* /data/var/lib/aet/* /data/var/cache/aet/* /data/ovl/upper/home/* /data/ovl/upper/var/lib/aet/* /data/ovl/upper/var/cache/aet/* 2>/dev/null");
         bl_write("locked");
         sync();
         logmsg("bootloader: data wiped, state reset to LOCKED");
@@ -228,6 +265,22 @@ static void bl_init(void) {
     logmsg("bootloader: %s", strcmp(state, "unlocked") == 0 ? "UNLOCKED" : "LOCKED");
 }
 static void setup_home_perms(void) {
+    FILE *uf = fopen("/etc/aether/users.conf", "r");
+    if (uf) {
+        char uline[128];
+        while (fgets(uline, sizeof(uline), uf)) {
+            trim(uline);
+            if (!uline[0] || uline[0] == '#') continue;
+            char un[24] = ""; int uid = 0;
+            if (sscanf(uline, "%23[^:]:%d", un, &uid) == 2 && un[0] && uid > 0) {
+                char hd[128];
+                snprintf(hd, sizeof(hd), "/home/%s", un);
+                mkdir_p(hd, 0755);
+                chown(hd, uid, uid);
+            }
+        }
+        fclose(uf);
+    }
     mkdir_p("/home/aether", 0755);
     chown("/home/aether", 2000, 2000);
     mkdir_p("/home/aether/.apps", 0755);
@@ -410,7 +463,7 @@ static void write_motd(void) {
     int desktop = (strcmp(g_runlevel, "desktop") == 0);
     char buf[640];
     snprintf(buf, sizeof(buf),
-        "\n  AETHER LINUX 1.1.0 \"Ion\"\n  ----------------------------\n"
+        "\n  AETHER LINUX 2.0.0 \"Zenith\"\n  ----------------------------\n"
         "  %s\n"
         "  aetherctl status      init control\n"
         "  aet list              installed packages\n"
@@ -443,6 +496,8 @@ static void start_desktop(void) {
         if (boot_has("aether.mobile=1")) setenv("AURORA_MOBILE", "1", 1);
         if (boot_has("aether.nav=buttons")) setenv("AURORA_NAV", "buttons", 1);
         else if (boot_has("aether.nav=gesture")) setenv("AURORA_NAV", "gesture", 1);
+        if (!boot_has("aether.nologin=1") && access("/usr/bin/aurora-login", X_OK) == 0)
+            execl("/usr/bin/aurora-login", "aurora-login", (char *)NULL);
         execl("/usr/bin/aurora-desktop", "aurora-desktop", (char *)NULL);
         execl("/bin/sh", "sh", "-c", "echo 'aetherd: aurora-desktop not found'; exec sh", (char *)NULL);
         _exit(127);
@@ -630,7 +685,7 @@ static void reap_children(void) {
 
 int main(int argc, char **argv) {
     if (argc > 1 && (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0)) {
-        printf("aetherd 1.1.0 (Aether Linux init)\n");
+        printf("aetherd 2.0.0 (Aether Linux init)\n");
         return 0;
     }
     int is_pid1 = (getpid() == 1);
@@ -652,7 +707,7 @@ int main(int argc, char **argv) {
             _exit(0);
         }
         waitpid(-1, NULL, 0);
-        logmsg("aetherd: Aether Linux 1.1.0 'Ion' booting (kernel init)");
+        logmsg("aetherd: Aether Linux 2.0.0 'Zenith' booting (kernel init)");
     }
     if (is_pid1) { setup_persist(); setup_system_ro(); setup_home_perms(); bl_init(); run_modules(); start_network(); }
 

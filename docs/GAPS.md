@@ -22,6 +22,11 @@
 | 权限提权管理 | 无（不 root） | sudo | ✓ **Root Manager**：按应用授权 root、模块系统、软重启/重启/关机 |
 | Bootloader 锁 | ✓ | Secure Boot | ✓ 默认 LOCKED，官方解锁保数据，篡改擦数据 |
 | 屏幕键盘（手机） | ✓ | 需装输入法框架 | ✓ **1.1.0** 状态栏开关 OSK：QWERTY / 符号 / Shift / Del / Space / Enter |
+| 多用户 / 登录 | ✓ | ✓ | ✓ **2.0.0** `aurora-login` |
+| 全盘 overlay 持久化 | ✓ | ✓ | ✓ **2.0.0** overlayfs /etc /usr /opt /root /home /var |
+| 显示后端 DRM/KMS | ✓ | ✓ | ✓ **2.0.0** 直连 /dev/dri/card0 dumb buffer |
+| 包/仓库签名 | ✓ | ✓ | ✓ **2.0.0** HMAC-SHA256 仓库签名校验 |
+| 录屏 / 音量 / 网络页 / 日志 | ✓ | ✓ | ✓ **2.0.0** |
 | 锁屏 | ✓ | 登录管理器 | ✓ **1.1.0** 大时钟 + 日期 + 点击解锁（设置可开关） |
 | 截图 | ✓ | ✓ | ✓ F12 / SysRq / 控制中心磁贴 |
 | 自研浏览器 | Chrome | Firefox / … | ✓ Aether Browser（自研 HTML 文本引擎 + 书签） |

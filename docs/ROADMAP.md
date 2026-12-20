@@ -89,11 +89,21 @@
 - [x] 版本号进入 1.0 系列（0.9 → 1.0）
 - [ ] 应用文件夹：自定义文件夹名、文件夹内长按移除单个应用（当前只能整体 Ungroup）
 
-## 1.1.0 "Ion"（当前）— 手机输入与锁屏
+## 1.1.0 "Ion" — 手机输入与锁屏
 
 - [x] 手机版屏幕键盘（OSK）：状态栏键盘按钮开关，QWERTY / 符号两层，Shift / Delete / Space / Enter / Hide，键入发送到前台窗口；返回键先收键盘
 - [x] 锁屏：大时钟 + 日期 + 锁图标 + 点击/Enter 解锁；设置 → Navigation → Lock screen on boot（`desktop.conf` 的 `lock=1`）
 - [x] 对照 Android / 主流发行版盘点缺口并补上输入与锁屏两项（见 `docs/GAPS.md`）
+
+## 2.0.0 "Zenith"（当前）— 补齐 1.x 路线图
+
+- [x] DRM/KMS 后端（dumb buffer modeset，fbdev 回退）
+- [x] 根盘 overlay 全盘持久化（/etc /usr /opt /root /home /var）
+- [x] 多用户登录 `aurora-login`（users.conf，per-user HOME）
+- [x] 仓库签名 `aet sign` + `aet update` 校验（HMAC-SHA256）
+- [x] 录屏 F11、音量 0–15、设置 Network 页（Renew DHCP）
+- [x] 文件夹 Rename + 文件夹内长按移出、浏览器 CSS 背景 / 表单 / cookie jar、Logs 查看器
+- [ ] 仍未做（明确列出，不再含糊）：JS 引擎、真中文字形、非对称 ed25519、硬件音频输出、Android APK 内执行真实 .axp、AetherRT JIT、Java/WASM 转译、SELinux、锁屏密码
 
 ## 1.x 规划（未完成，按优先级）
 
