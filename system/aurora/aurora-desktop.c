@@ -111,6 +111,11 @@ static int qs_open = 0;
 static char notif[160] = "";
 static long long notif_until = 0;
 static int g_dnd = 0;
+static int g_lock_enabled = 0, locked = 0;
+static int osk_open = 0, osk_shift = 0, osk_sym = 0;
+static void draw_lock(unsigned int *s);
+static void draw_osk(unsigned int *s);
+static int osk_click(int x, int y);
 static void notify(const char *msg);
 static int qs_click(int x, int y);
 static void draw_qs(unsigned int *s);
@@ -903,6 +908,8 @@ static int folder_click(int x, int y) {
 
 /* phone navigation actions */
 static void nav_back(void) {
+    if (locked) { locked = 0; return; }
+    if (osk_open) { osk_open = 0; return; }
     if (recents_open) { recents_open = 0; return; }
     if (folder_open >= 0) { folder_open = -1; return; }
     if (launcher_open) { launcher_open = 0; return; }
@@ -1037,6 +1044,7 @@ static void take_screenshot(void) {
 }
 
 static void key_press(int ch) {
+    if (locked) { if (ch == AGP_KEY_ENTER || ch == ' ' || ch == AGP_KEY_ESC) locked = 0; return; }
     if (ch == 1010) { take_screenshot(); return; }
     if (launcher_open) {
         if (ch == AGP_KEY_ESC) { if (folder_open >= 0) folder_open = -1; else launcher_open = 0; }
@@ -1089,6 +1097,8 @@ static void mouse_event(int type, int button) {
         return;
     }
     if (type == 1) { /* down */
+        if (locked) { locked = 0; return; }
+        if (mobile && osk_open && osk_click(mx, my)) return;
         if (pp_open) { perm_prompt_click(mx, my); return; }
         if (menu_open) { menu_click(mx, my); return; }
         if (ai_open) { appinfo_click(mx, my); return; }
@@ -1129,6 +1139,7 @@ static void mouse_event(int type, int button) {
             if (my < STATUS_H) {
                 gdown = 0;
                 if (mx >= SW - 100) { qs_open = !qs_open; return; }
+                if (mx >= SW - 128 && mx < SW - 102) { osk_open = !osk_open; return; }
                 nav_home();
                 return;
             }
@@ -1272,7 +1283,11 @@ static void draw_mobile_chrome(unsigned int *s) {
     int act = -1;
     for (int i = nwin - 1; i >= 0; i--) if (!wins[i].minimized && wins[i].created) { act = i; break; }
     const char *ttl = (act >= 0 && wins[act].title[0]) ? wins[act].title : "Aurora Phone";
-    if (SW > 200) text_draw_clip(s, SW, SH, 66, 5, C_MUTED, ttl, SW - 66 - 58);
+    if (SW > 200) text_draw_clip(s, SW, SH, 66, 5, C_MUTED, ttl, SW - 66 - 86);
+    /* soft keyboard toggle button */
+    fill_rect(s, SW, SH, SW - 124, 6, 18, 14, osk_open ? C_CYAN : 0x2a3766);
+    for (int kx = 0; kx < 3; kx++) fill_rect(s, SW, SH, SW - 120 + kx * 5, 9, 3, 3, 0x0a1024);
+    fill_rect(s, SW, SH, SW - 120, 14, 10, 2, 0x0a1024);
     /* bottom 3-button navigation bar */
     if (nav_buttons) {
         int ny = SH - NAV_H, third = SW / 3;
@@ -1806,6 +1821,140 @@ static int openwith_click(int x, int y) {
     return 1;
 }
 
+/* ---------------- lock screen + soft keyboard ---------------- */
+static void big_text(unsigned int *dst, int dw, int dh, int x, int y, unsigned int color, const char *str, int sc) {
+    for (; *str; str++, x += 8 * sc) {
+        unsigned char c = (unsigned char)*str;
+        if (c < 32 || c > 127) c = '?';
+        const unsigned char *g = font8x16[c - 32];
+        for (int row = 0; row < 16; row++) {
+            unsigned char bits = g[row];
+            if (!bits) continue;
+            for (int col = 0; col < 8; col++) if (bits & (0x80 >> col)) {
+                for (int sy = 0; sy < sc; sy++) {
+                    int py = y + row * sc + sy;
+                    if (py < 0 || py >= dh) continue;
+                    for (int sx = 0; sx < sc; sx++) {
+                        int px = x + col * sc + sx;
+                        if (px >= 0 && px < dw) dst[(long)py * dw + px] = color;
+                    }
+                }
+            }
+        }
+    }
+}
+static void draw_lock(unsigned int *s) {
+    for (int y = 0; y < SH; y += 2) {
+        unsigned int c = lerp_color(0x070b18, 0x101c40, y * 255 / SH, 255);
+        fill_rect(s, SW, SH, 0, y, SW, 2, c);
+    }
+    time_t now = time(NULL);
+    struct tm *tm = localtime(&now);
+    char ck[16];
+    snprintf(ck, sizeof(ck), "%02d:%02d", tm->tm_hour, tm->tm_min);
+    static const char *wd[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+    static const char *mo[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    char dt[40];
+    snprintf(dt, sizeof(dt), "%s %s %d", wd[tm->tm_wday % 7], mo[tm->tm_mon % 12], tm->tm_mday);
+    int sc = (SW < 600) ? 5 : 6;
+    int cw = 5 * 8 * sc, cx = (SW - cw) / 2, cy = SH / 3 - 30;
+    big_text(s, SW, SH, cx, cy, C_TEXT, ck, sc);
+    text_draw(s, SW, SH, (SW - text_w(dt)) / 2, cy + 16 * sc + 18, C_CYAN, dt);
+    /* padlock icon */
+    int lx = SW / 2 - 14, ly = cy + 16 * sc + 54;
+    fill_rect(s, SW, SH, lx, ly + 14, 28, 22, C_TEXT);
+    fill_rect(s, SW, SH, lx + 5, ly, 4, 16, C_TEXT);
+    fill_rect(s, SW, SH, lx + 19, ly, 4, 16, C_TEXT);
+    fill_rect(s, SW, SH, lx + 5, ly, 18, 4, C_TEXT);
+    fill_rect(s, SW, SH, lx + 12, ly + 22, 4, 8, 0x070b18);
+    const char *hint = "Tap or press Enter to unlock";
+    text_draw(s, SW, SH, (SW - text_w(hint)) / 2, SH - 64, C_MUTED, hint);
+}
+static const char *osk_abc[4][11] = {
+    { "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", NULL },
+    { "a", "s", "d", "f", "g", "h", "j", "k", "l", NULL, NULL },
+    { "SH", "z", "x", "c", "v", "b", "n", "m", "BK", NULL, NULL },
+    { "NUM", "SP", "EN", "HIDE", NULL, NULL, NULL, NULL, NULL, NULL, NULL },
+};
+static const char *osk_symrows[4][11] = {
+    { "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", NULL },
+    { "-", "_", "=", "+", "/", ":", ";", "(", ")", "\"", NULL },
+    { "SH", "@", "#", "$", "%", "&", "*", "!", "?", "BK" },
+    { "ABC", "SP", "EN", "HIDE", NULL, NULL, NULL, NULL, NULL, NULL, NULL },
+};
+static int osk_top(void) { return SH - (nav_buttons ? NAV_H : 24) - 180; }
+static const char *osk_lab(int r, int c) {
+    const char *lab = (osk_sym ? osk_symrows : osk_abc)[r][c];
+    return lab;
+}
+static int osk_rcnt(int r) {
+    int cnt = 0;
+    while ((osk_sym ? osk_symrows : osk_abc)[r][cnt]) cnt++;
+    return cnt;
+}
+static void osk_key_text(const char *lab, char *out, size_t osz, unsigned int *bg) {
+    *bg = 0x22305f;
+    if (strcmp(lab, "SH") == 0) { *bg = osk_shift ? C_CYAN : 0x1b2450; snprintf(out, osz, "SFT"); }
+    else if (strcmp(lab, "BK") == 0) { *bg = 0x1b2450; snprintf(out, osz, "DEL"); }
+    else if (strcmp(lab, "NUM") == 0) { *bg = 0x1b2450; snprintf(out, osz, "?123"); }
+    else if (strcmp(lab, "ABC") == 0) { *bg = 0x1b2450; snprintf(out, osz, "ABC"); }
+    else if (strcmp(lab, "SP") == 0) { snprintf(out, osz, "Space"); }
+    else if (strcmp(lab, "EN") == 0) { *bg = 0x1f6b46; snprintf(out, osz, "Enter"); }
+    else if (strcmp(lab, "HIDE") == 0) { *bg = 0x5a2536; snprintf(out, osz, "Hide"); }
+    else if (osk_shift && strlen(lab) == 1 && lab[0] >= 'a' && lab[0] <= 'z') { out[0] = (char)(lab[0] - 32); out[1] = 0; }
+    else snprintf(out, osz, "%s", lab);
+}
+static void draw_osk(unsigned int *s) {
+    int y0 = osk_top();
+    fill_rect(s, SW, SH, 0, y0, SW, SH - y0, 0x0a1024);
+    fill_rect(s, SW, SH, 0, y0, SW, 1, 0x24346e);
+    for (int r = 0; r < 4; r++) {
+        int cnt = osk_rcnt(r);
+        int kh = 40, kw = (SW - 8 - (cnt - 1) * 4) / cnt;
+        int y = y0 + 4 + r * 44;
+        for (int c = 0; c < cnt; c++) {
+            int x = 4 + c * (kw + 4);
+            unsigned int bg;
+            char disp[16];
+            osk_key_text(osk_lab(r, c), disp, sizeof(disp), &bg);
+            fill_rect(s, SW, SH, x, y, kw, kh, bg);
+            if (strcmp(osk_lab(r, c), "SH") == 0 && osk_shift) fill_rect(s, SW, SH, x, y, kw, 2, 0xffffff);
+            int tw_ = text_w(disp);
+            if (tw_ > kw - 2) { snprintf(disp, sizeof(disp), "%s", osk_lab(r, c)); tw_ = text_w(disp); }
+            text_draw(s, SW, SH, x + (kw - tw_) / 2, y + (kh - 16) / 2, C_TEXT, disp);
+        }
+    }
+}
+static int osk_click(int x, int y) {
+    int y0 = osk_top();
+    if (y < y0) return 0;
+    for (int r = 0; r < 4; r++) {
+        int cnt = osk_rcnt(r);
+        int kh = 40, kw = (SW - 8 - (cnt - 1) * 4) / cnt;
+        int ky = y0 + 4 + r * 44;
+        if (y < ky || y >= ky + kh) continue;
+        for (int c = 0; c < cnt; c++) {
+            int kx = 4 + c * (kw + 4);
+            if (x < kx || x >= kx + kw) continue;
+            const char *lab = osk_lab(r, c);
+            if (strcmp(lab, "SH") == 0) osk_shift = !osk_shift;
+            else if (strcmp(lab, "BK") == 0) key_press(AGP_KEY_BACKSPACE);
+            else if (strcmp(lab, "NUM") == 0) osk_sym = 1;
+            else if (strcmp(lab, "ABC") == 0) osk_sym = 0;
+            else if (strcmp(lab, "SP") == 0) key_press(' ');
+            else if (strcmp(lab, "EN") == 0) key_press(AGP_KEY_ENTER);
+            else if (strcmp(lab, "HIDE") == 0) osk_open = 0;
+            else {
+                char ch = lab[0];
+                if (osk_shift && ch >= 'a' && ch <= 'z') { ch = (char)(ch - 32); osk_shift = 0; }
+                key_press(ch);
+            }
+            return 1;
+        }
+    }
+    return 1;
+}
+
 static void render(void) {
     memcpy(screen, bg, (size_t)SW * SH * 4);
     if (launcher_open) {
@@ -1919,6 +2068,8 @@ static void render(void) {
     } else {
         folder_open = -1;
     }
+    if (mobile && osk_open && !locked) draw_osk(screen);
+    if (locked) draw_lock(screen);
     /* pointer */
     for (int yy = 0; yy < 12; yy++) {
         for (int xx = 0; xx < 8; xx++) {
@@ -2037,6 +2188,7 @@ static void load_desktop_conf(void) {
         else if (strcmp(k, "accent") == 0) { unsigned int c = (unsigned int)strtoul(v, NULL, 0); if (c) C_CYAN = c; }
         else if (strcmp(k, "nav") == 0) snprintf(g_nav, sizeof(g_nav), "%.9s", v);
         else if (strcmp(k, "dnd") == 0) g_dnd = atoi(v) ? 1 : 0;
+        else if (strcmp(k, "lock") == 0) g_lock_enabled = atoi(v) ? 1 : 0;
     }
     fclose(f);
 }
@@ -2106,6 +2258,8 @@ int main(void) {
     demo_mode = getenv("AURORA_DEMO") && *getenv("AURORA_DEMO") ? atoi(getenv("AURORA_DEMO")) : 0;
     setup_display();
     setup_mobile();
+    if (getenv("AURORA_LOCK_DEMO")) locked = 1;
+    else if (g_lock_enabled && !demo_mode) locked = 1;
     make_background();
     load_apps();
     folders_load();
@@ -2113,6 +2267,8 @@ int main(void) {
     setup_socket();
     setup_input();
     if (getenv("AURORA_QS")) qs_open = 1;
+    if (getenv("AURORA_DEMO_OSK")) osk_open = 1;
+    if (getenv("AURORA_DEMO_LOCK")) locked = 1;
     render();
     present();
     fprintf(stderr, "AURORA_READY %dx%d apps=%d wins=%d\n", SW, SH, napps, nwin);

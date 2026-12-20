@@ -321,13 +321,19 @@ static void render_nav(void) {
         if (sel) ui_text(&ui, W - 34, y + 14, UI_CYAN, "*");
     }
     ui_text(&ui, 16, 68 + NUM_NAV * 52 + 10, UI_MUTED, "Gestures: swipe from edge = Back, swipe up = Home, hold = Recents");
+    int ly = 68 + NUM_NAV * 52 + 36;
+    int lockv = conf_get_int("lock", 0);
+    ui_fill(&ui, 16, ly, W - 32, 40, lockv ? UI_SEL : 0x141d40);
+    if (lockv) ui_fill(&ui, 16, ly, 4, 40, UI_CYAN);
+    ui_text(&ui, 30, ly + 12, UI_TEXT, "Lock screen on boot");
+    ui_text(&ui, W - 66, ly + 12, lockv ? UI_CYAN : UI_MUTED, lockv ? "ON" : "OFF");
     draw_status();
 }
 
 static void render_update(void) {
     int W = ui.w, H = ui.h;
     draw_header("System Update");
-    char ver[64] = "1.0.0";
+    char ver[64] = "1.1.0";
     first_line_of("/etc/aether/version", ver, sizeof(ver));
     char t[128];
     snprintf(t, sizeof(t), "Installed: %s", ver);
@@ -373,7 +379,7 @@ static void render_about(void) {
     int W = ui.w, H = ui.h;
     draw_header("About");
     char buf[160];
-    char ver[64] = "1.0.0", kern[96] = "", host[64] = "aether";
+    char ver[64] = "1.1.0", kern[96] = "", host[64] = "aether";
     first_line_of("/etc/aether/version", ver, sizeof(ver));
     first_line_of("/proc/sys/kernel/osrelease", kern, sizeof(kern));
     first_line_of("/proc/sys/kernel/hostname", host, sizeof(host));
@@ -381,7 +387,7 @@ static void render_about(void) {
     snprintf(buf, sizeof(buf), "Aether Linux %s", ver); fit(16, y, UI_CYAN, buf, W - 32); y += 22;
     snprintf(buf, sizeof(buf), "Kernel: Linux %s", kern); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
     snprintf(buf, sizeof(buf), "Hostname: %s", host); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
-    snprintf(buf, sizeof(buf), "Desktop: Aurora Desktop 1.0.0 \"Horizon\""); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
+    snprintf(buf, sizeof(buf), "Desktop: Aurora Desktop 1.1.0 \"Ion\""); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
     snprintf(buf, sizeof(buf), "Runtime: AetherRT (.abc bytecode, avm + AOT .oat)"); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
     long up = 0;
     FILE *f = fopen("/proc/uptime", "r");
@@ -459,6 +465,14 @@ static void click_appear(int x, int y) {
 }
 static void click_nav(int x, int y) {
     int W = ui.w;
+    int ly = 68 + NUM_NAV * 52 + 36;
+    if (y >= ly && y < ly + 40 && x >= 16 && x < W - 16) {
+        int lockv = conf_get_int("lock", 0) ? 0 : 1;
+        conf_set("lock", lockv ? "1" : "0");
+        snprintf(status, sizeof(status), "Lock screen on boot: %s", lockv ? "ON" : "OFF");
+        status_kind = 1;
+        return;
+    }
     for (int i = 0; i < NUM_NAV; i++) {
         int ry = 68 + i * 52;
         if (y >= ry && y < ry + 44 && x >= 16 && x < W - 16) {

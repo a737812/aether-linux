@@ -1,15 +1,33 @@
 # Aether Linux
 
-> **以太 Linux** — 一个从内核之上的每一层都自己写的独立 Linux 发行版。
-> 目标：强大、功能多、流畅，拥有自己的桌面环境 **Aurora Desktop**，普通人和极客都能用。
+> **以太 Linux** — 一个从内核之上的每一层都自己写的独立 Linux 发行版：自研 init、包管理器、类 ART 运行时、桌面环境 **Aurora Desktop**、手机版、浏览器。强大、功能多、流畅，普通人和极客都能用。
 
+[![Build](https://github.com/a737812/aether-linux/actions/workflows/build.yml/badge.svg)](https://github.com/a737812/aether-linux/actions/workflows/build.yml)
+[![arm64](https://github.com/a737812/aether-linux/actions/workflows/arm64.yml/badge.svg)](https://github.com/a737812/aether-linux/actions/workflows/arm64.yml)
+[![Android APK](https://github.com/a737812/aether-linux/actions/workflows/android.yml/badge.svg)](https://github.com/a737812/aether-linux/actions/workflows/android.yml)
+[![Release](https://img.shields.io/github/v/release/a737812/aether-linux?color=5b8cff)](https://github.com/a737812/aether-linux/releases/latest)
+[![License](https://img.shields.io/badge/license-Apache--2.0-7df9ff)](LICENSE)
+![Arch](https://img.shields.io/badge/x86__64%20%7C%20aarch64%20%7C%20Android-1b2450)
+![From scratch](https://img.shields.io/badge/userland-from%20scratch-b66bff)
+
+**[官网 / Landing page](https://a737812.github.io/aether-linux/)** · **[下载 Releases](https://github.com/a737812/aether-linux/releases/latest)** · **[Gitee 镜像](https://gitee.com/geeksy/aether-linux)** · **[缺口对照 GAPS](docs/GAPS.md)** · **[路线图 ROADMAP](docs/ROADMAP.md)** · **[贡献指南 CONTRIBUTING](CONTRIBUTING.md)**
+
+| Desktop | Phone edition | Aether Store | Root Manager |
+|---|---|---|---|
+| ![desktop](https://github.com/a737812/aether-linux/releases/download/v1.1.0/desktop.png) | ![phone](https://github.com/a737812/aether-linux/releases/download/v1.1.0/mobile.png) | ![store](https://github.com/a737812/aether-linux/releases/download/v1.1.0/store-phone.png) | ![settings](https://github.com/a737812/aether-linux/releases/download/v1.1.0/settings-phone.png) |
+
+**60 秒体验**：
+
+```bash
+qemu-system-x86_64 -m 512 -cdrom aether-linux-1.1.0-x86_64.iso
+# 带持久化盘（首次自动格式化 ext2）
+qemu-system-x86_64 -m 512 -cdrom aether-linux-1.1.0-x86_64.iso -drive file=aether.img,format=raw,if=virtio
 ```
-        _______________
-       /               \
-      |    ∞  AETHER   |      深空藏蓝 #0b1026
-      |      LINUX    |      极光 青#7df9ff → 蓝#5b8cff → 紫#b66bff
-       \_______________/
-```
+
+**为什么是 Aether**：没有预装广告 / 遥测 / 账号绑定 / 不可卸载应用；用户态每一层都是本仓库的 C 代码（约 1.5 万行）；
+全部通过 GitHub Actions 从源码构建内核 + BusyBox + TinyCC + 自研组件 + 示例包 + ISO + QEMU 冒烟测试 + 自动 Release + aarch64 + Android APK。
+
+**我们和 Android / 主流发行版差在哪、补了什么**：见 [`docs/GAPS.md`](docs/GAPS.md)。
 
 ## 它是什么
 
@@ -42,6 +60,8 @@
 | 自研浏览器 | 预装 **Aether Browser**（`aurora-browser`）：自研 HTML 解析与文本渲染引擎（不使用任何第三方浏览器内核）。地址栏（输入网址或搜索词，走 lite.duckduckgo）、后退/前进/刷新、`wget`/`curl` 抓取（CA 校验失败自动兜底）、标题/段落/列表/`<hr>`/`<img alt>`、`<a href>` 可点击、实体解码、跳过 `<script>/<style>`、键盘与滚动条翻页。v1 不含 CSS 布局、内嵌图片与 JS | 0.9.0 |
 | 桌面文件夹 | 启动器里拖动一个应用磁贴到另一个应用上（或已有文件夹上）→ 合并为文件夹；文件夹磁贴显示 2×2 迷你图标，点击/长按打开文件夹面板（点应用直接启动，**Ungroup** 解散），布局存 `/var/lib/aet/folders.db`，最多 8 个文件夹 | 1.0.0 |
 | 浏览器书签 | Aether Browser 起始页：`b` 收藏当前页（`/var/lib/aet/browser_bookmarks.db`，最多 24 条）、`h` 回起始页，书签以可点击链接列出 | 1.0.0 |
+| 屏幕键盘（手机版） | 状态栏键盘图标开关屏幕键盘：QWERTY / `?123` 符号层、Shift、Delete、Space、Enter、Hide，按键直接发送给当前前台应用（浏览器地址栏、终端、设置等） | 1.1.0 |
+| 锁屏 | 大时钟 + 日期 + 锁图标，点一下或按 Enter 解锁；设置 → Navigation → **Lock screen on boot** 开关（`lock=1` 写入 `desktop.conf`） | 1.1.0 |
 | 应用商店 | Store 识别 `org.aether.*` 安装名（`hello` ↔ `org.aether.hello`），已安装显示 **Uninstall**，点一下即卸载 | 0.5.0 |
 | Android 应用 | `android/`（GitHub Actions 构建 APK） | 一个 APK 可启动 **Phone 手机版** 或 **Desktop 电脑版**界面，内置应用仓库（真实拉取索引 + sha256 校验 + 一键安装） |
 
@@ -73,7 +93,7 @@ aet install fib     # 远程拉包（sha256 校验 → AOT → 安装）
 git push  # 或 Actions 页面手动 Run workflow
 
 # 本地运行构建出的镜像（桌面版）
-qemu-system-x86_64 -m 512 -cdrom aether-linux-1.0.0-x86_64.iso
+qemu-system-x86_64 -m 512 -cdrom aether-linux-1.1.0-x86_64.iso
 
 # 手机版（或在 GRUB 菜单选择 "Phone mode"）
 qemu-system-x86_64 -m 512 -kernel out/vmlinuz -initrd out/initrd.cpio.gz \
@@ -111,4 +131,4 @@ scripts/    构建脚本（内核、busybox、tcc、rootfs、ISO、arm64）与�
 4. **系统区只读，用户包隔离**：`/system` 只读，`aet` 只能写 `/opt/aet`、`/var`、`/home`（SELinux 暂不启用，理由见 `docs/ROADMAP.md`）。
 5. **一切可复现**：全部在 GitHub Actions 从源码构建，产出 ISO、arm64 镜像、Android APK 与示例包。
 
-版本：**1.0.0 "Horizon"** · 许可：Apache-2.0
+版本：**1.1.0 "Ion"** · 许可：Apache-2.0

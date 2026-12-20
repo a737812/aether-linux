@@ -82,12 +82,18 @@
 - [ ] Firefox 移植：结论为不可行（目标环境无 GTK/X11/Wayland、无 Rust 工具链，体量超出镜像承载），改为自研浏览器
 - [x] 应用文件夹（长按拖动合并）— 已在 1.0.0 完成
 
-## 1.0.0 "Horizon"（当前）— 正式版
+## 1.0.0 "Horizon" — 正式版
 
 - [x] 桌面文件夹：启动器内拖动应用磁贴合并 / 拖入已有文件夹，文件夹磁贴 2×2 迷你图标，点击或长按打开文件夹面板，面板内点应用启动、Ungroup 解散，持久化 `/var/lib/aet/folders.db`（最多 8 个）
 - [x] 浏览器起始页与书签：`b` 收藏当前页（`/var/lib/aet/browser_bookmarks.db`，最多 24 条），`h` 回起始页，书签可点击
 - [x] 版本号进入 1.0 系列（0.9 → 1.0）
 - [ ] 应用文件夹：自定义文件夹名、文件夹内长按移除单个应用（当前只能整体 Ungroup）
+
+## 1.1.0 "Ion"（当前）— 手机输入与锁屏
+
+- [x] 手机版屏幕键盘（OSK）：状态栏键盘按钮开关，QWERTY / 符号两层，Shift / Delete / Space / Enter / Hide，键入发送到前台窗口；返回键先收键盘
+- [x] 锁屏：大时钟 + 日期 + 锁图标 + 点击/Enter 解锁；设置 → Navigation → Lock screen on boot（`desktop.conf` 的 `lock=1`）
+- [x] 对照 Android / 主流发行版盘点缺口并补上输入与锁屏两项（见 `docs/GAPS.md`）
 
 ## 1.x 规划（未完成，按优先级）
 

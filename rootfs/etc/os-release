@@ -1,9 +1,9 @@
 NAME="Aether Linux"
 ID=aether
-VERSION_ID="1.0.0"
-VERSION="1.0.0 (Horizon)"
-VERSION_CODENAME=horizon
-PRETTY_NAME="Aether Linux 1.0.0 (Horizon)"
+VERSION_ID="1.1.0"
+VERSION="1.1.0 (Ion)"
+VERSION_CODENAME=ion
+PRETTY_NAME="Aether Linux 1.1.0 (Ion)"
 HOME_URL="https://github.com/a737812/aether-linux"
 SUPPORT_URL="https://github.com/a737812/aether-linux/issues"
 BUG_REPORT_URL="https://github.com/a737812/aether-linux/issues"

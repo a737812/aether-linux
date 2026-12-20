@@ -66,14 +66,14 @@ jobs:
         run: bash scripts/ui-test.sh
 
       - name: QEMU smoke test (boot to Aurora Desktop + phone mode)
-        run: bash scripts/smoke-test.sh out/aether-linux-1.0.0-x86_64.iso
+        run: bash scripts/smoke-test.sh out/aether-linux-1.1.0-x86_64.iso
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: aether-linux-1.0.0-x86_64
+          name: aether-linux-1.1.0-x86_64
           path: |
-            out/aether-linux-1.0.0-x86_64.iso
+            out/aether-linux-1.1.0-x86_64.iso
             out/initrd.cpio.gz
             out/screens/desktop.png
             out/screens/mobile.png
@@ -96,11 +96,11 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --title "Aether Linux ${TAG}" \
-              --notes "Aether Linux 1.0.0 \"Horizon\" — 1.0 milestone release. New: (1) Launcher folders: drag an app tile onto another app (or an existing folder) to group them, folder tile shows 2x2 mini icons, tap/long-press opens the folder view, tap an app inside to launch, Ungroup dissolves it, layout persisted in /var/lib/aet/folders.db. (2) Aether Browser start page + bookmarks: press b to bookmark the current page (/var/lib/aet/browser_bookmarks.db, up to 24), h returns home, bookmarks listed as clickable links. Also in 1.0: Root Manager (per-app root grant/revoke, module manager, soft reboot / reboot / power off), module system /data/aether_modules, Aether Browser (self-developed text/structural HTML engine: address bar + search, back/forward/reload, wget/curl fetch with CA fallback, headings/paragraphs/lists/links/img alt/entities, skips script/style, scrolling). Carried over: per-app sandbox UIDs, permission dialogs, hidden Package Installer + Open with, Bootloader lock, GUI toolkit, Control Center, Settings, Store, Phone edition, /system read-only, aarch64 + Android builds."
+              --notes "Aether Linux 1.1.0 \"Ion\" — phone input & lock screen release. New: (1) On-screen keyboard (soft keyboard) for Phone edition: tap the keyboard icon in the status bar to open a QWERTY / symbol keyboard (Shift, Delete, ?123/ABC, Space, Enter, Hide) that types directly into the focused app (browser address bar, terminal, settings, ...). (2) Lock screen: big clock, date, padlock and Tap-to-unlock; enable in Settings > Navigation > Lock screen on boot (stored as lock=1 in /etc/aether/desktop.conf). Also in 1.1: 1.0 launcher folders + browser bookmarks, Root Manager, module system, Aether Browser, per-app sandbox UIDs, permission dialogs, Package Installer, Bootloader lock, GUI toolkit, Control Center, Settings, Store, Phone edition, /system read-only, aarch64 + Android builds."
           fi
           # other workflows (android / arm64) may have created the release first — always upload
           gh release upload "$TAG" --clobber \
-            out/aether-linux-1.0.0-x86_64.iso \
+            out/aether-linux-1.1.0-x86_64.iso \
             out/screens/desktop.png \
             out/screens/mobile.png \
             out/screens/store-phone.png \

@@ -69,7 +69,7 @@ Comment=Self-developed browser for Aurora Desktop
 Exec=/usr/bin/aurora-browser
 Categories=Network;
 DEOF
-echo "Aether Linux 1.0.0" > "$ROOTFS/system/VERSION"
+echo "Aether Linux 1.1.0" > "$ROOTFS/system/VERSION"
 ( cd "$ROOTFS/system/bin" && sha256sum * > "$ROOTFS/system/manifest.sha256" )
 ln -sf /sbin/aetherd "$ROOTFS/sbin/init"
 

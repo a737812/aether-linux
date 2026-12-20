@@ -97,6 +97,10 @@ echo "[ui-test] desktop 1024x768 Aether Browser (file:// page)"
 printf '<html><head><title>Test Page</title><script>var x=1;</script></head><body><h1>Hello</h1><p>Text <a href="/a.html">link</a></p></body></html>' > "$T/test.html"
 run_desktop desktop-browser AURORA_W=1024 AURORA_H=768 AURORA_DEMO_APP="$BIN/aurora-browser file://$T/test.html"
 
+echo "[ui-test] phone 480x854 lock screen + on-screen keyboard"
+run_desktop phone-lock AURORA_W=480 AURORA_H=854 AURORA_MOBILE=1 AURORA_DEMO_LOCK=1 AURORA_DEMO_APP=/nonexistent
+run_desktop phone-osk AURORA_W=480 AURORA_H=854 AURORA_MOBILE=1 AURORA_DEMO_OSK=1 AURORA_DEMO_APP=/nonexistent
+
 echo "[ui-test] desktop 1024x768 launcher with a folder tile"
 printf 'f 0 Work\nm 0 Terminal\nm 0 Calculator\n' > "$T/folders.db"
 run_desktop desktop-folders AURORA_W=1024 AURORA_H=768 AURORA_DEMO_LAUNCHER=1 AURORA_DEMO_APP=/nonexistent AETHER_FOLDERS="$T/folders.db"
