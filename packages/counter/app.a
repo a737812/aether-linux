@@ -1,0 +1,33 @@
+/* counter.axp — Aether GUI toolkit demo: gui_button() + gui_click_hit() */
+int main() {
+  int fd = gui_open("Counter - GUI toolkit", 360, 220);
+  if (fd < 0) {
+    print("counter: no Aurora desktop");
+    return 1;
+  }
+  int count = 0;
+  int t = 0;
+  while (t < 120000) {
+    gui_fill(fd, 0, 0, 360, 220, 0x0b1026);
+    gui_fill(fd, 0, 0, 360, 28, 0x1b2450);
+    gui_text(fd, 10, 6, 0x7df9ff, "Counter - gui_button / gui_click_hit");
+    gui_text(fd, 20, 52, 0xe8ecff, "Count:");
+    gui_text(fd, 86, 52, 0x7df9ff, to_str(count));
+    gui_button(fd, 20, 100, 100, 36, "+1");
+    gui_button(fd, 130, 100, 100, 36, "-1");
+    gui_button(fd, 240, 100, 100, 36, "Reset");
+    gui_text(fd, 20, 176, 0x8b96c8, "Press Esc to close");
+    gui_flush(fd);
+    int ev = gui_poll(fd);
+    if (ev == 5) { break; }
+    if (ev == 1 && gui_evt_a(fd) == 27) { break; }
+    if (ev == 2) {
+      if (gui_click_hit(20, 100, 100, 36)) { count = count + 1; }
+      if (gui_click_hit(130, 100, 100, 36)) { count = count - 1; }
+      if (gui_click_hit(240, 100, 100, 36)) { count = 0; }
+    }
+    sleep_ms(16);
+  }
+  gui_close(fd);
+  return 0;
+}

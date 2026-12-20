@@ -35,7 +35,9 @@ enum {
     NAT_GUI_WIDTH = 26,
     NAT_GUI_HEIGHT = 27,
     NAT_GUI_RECT = 28,
-    NAT_EXEC_CMD = 29
+    NAT_EXEC_CMD = 29,
+    NAT_GUI_BUTTON = 30,     /* gui_button(fd,x,y,w,h,label)  - draw a widget button */
+    NAT_GUI_CLICK_HIT = 31   /* gui_click_hit(x,y,w,h)        - consume latest click if inside */
 };
 
 /* runtime helpers used by AOT-generated C code */

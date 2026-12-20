@@ -107,6 +107,8 @@ AetherRT 是 Aether Linux 的类 ART 运行时：应用以字节码 `.abc` 分�
 | 26 | `gui_width` | `(fd) -> i64` | 窗口宽 |
 | 27 | `gui_height` | `(fd) -> i64` | 窗口高 |
 | 28 | `gui_rect` | `(fd,x,y,w,h,color)` | 描边矩形（4px） |
+| 30 | `gui_button` | `(fd,x,y,w,h,label)` | 绘制标准控件按钮（深蓝底 + 青色高亮边 + 居中文字），自动裁剪到窗口内 |
+| 31 | `gui_click_hit` | `(x,y,w,h)` | 最近一次鼠标按下（`gui_poll` 返回 2）是否落在该矩形内；命中则消费这次点击并返回 1，可连续判断多个控件 |
 | 29 | `exec_cmd` | `(cmd) -> i64` | `system(cmd)` 返回状态（终端类应用用） |
 
 `gui_*` 通过 AGP 协议（见 DESKTOP.md）与桌面合成器通信；`aetrt.aetrt_native(idx, args, argc)` 统一分派，`avm` 与 AOT 生成的 `.oat` 共用同一份 `aetrt.c`。
@@ -119,7 +121,7 @@ AetherRT 是 Aether Linux 的类 ART 运行时：应用以字节码 `.abc` 分�
 - 类型：`int`、`string`、`int`（数组 `int a[10]` 仅函数内局部）
 - 语句：变量声明、赋值、`if / else`、`while`、`for (init; cond; step)`、`break`、`continue`、`return`、表达式语句
 - 表达式：`+ - * / %`、`== != < <= > >=`、`&& || !`、函数调用、下标、括号、字符串字面量；字符串 `+` 走 `str_concat`，`==` 走 `str_eq`
-- 内建函数：`print(x)`、`str_len`、`str_eq`、`read_line`、`time_ms`、`rand`、`sleep_ms`、`exit`、`file_read`、`file_write`、`to_int`、`to_str`、`str_sub`、`arg_count`、`arg_get`、`gui_open`、`gui_close`、`gui_fill`、`gui_text`、`gui_rect`、`gui_flush`、`gui_poll`、`gui_evt_a`、`gui_evt_b`、`gui_width`、`gui_height`、`exec_cmd`
+- 内建函数：`print(x)`、`str_len`、`str_eq`、`read_line`、`time_ms`、`rand`、`sleep_ms`、`exit`、`file_read`、`file_write`、`to_int`、`to_str`、`str_sub`、`arg_count`、`arg_get`、`gui_open`、`gui_close`、`gui_fill`、`gui_text`、`gui_rect`、`gui_button`、`gui_click_hit`、`gui_flush`、`gui_poll`、`gui_evt_a`、`gui_evt_b`、`gui_width`、`gui_height`、`exec_cmd`
 
 示例：
 

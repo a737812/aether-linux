@@ -22,6 +22,12 @@ cp "$ROOT/packages/fib/aether.appinfo" "$TMP/fib/"
 "$BIN/abcc" "$ROOT/packages/fib/app.a" -o "$TMP/fib/code/app.abc"
 "$BIN/aet" build "$TMP/fib" -o "$REPO/fib.axp"
 
+# ---- counter.axp (bytecode, GUI toolkit demo) ----
+mkdir -p "$TMP/counter/code"
+cp "$ROOT/packages/counter/aether.appinfo" "$TMP/counter/"
+"$BIN/abcc" "$ROOT/packages/counter/app.a" -o "$TMP/counter/code/app.abc"
+"$BIN/aet" build "$TMP/counter" -o "$REPO/counter.axp"
+
 # ---- native-hello.axp (native ELF) ----
 mkdir -p "$TMP/nativehello/code"
 cp "$ROOT/packages/native-hello/aether.appinfo" "$TMP/nativehello/"
@@ -41,6 +47,7 @@ idx_line() { # name kind version desc file
 {
   idx_line hello application 1.0.0 "Hello from Aether bytecode (bytecode app)" hello.axp
   idx_line fib application 1.0.0 "Fibonacci numbers via AetherRT bytecode" fib.axp
+  idx_line counter application 1.0.0 "GUI toolkit demo: gui_button + gui_click_hit" counter.axp
   idx_line native-hello application 1.0.0 "Native ELF application with AGP window" native-hello.axp
   idx_line aether-welcome software 1.0.0 "Aether Linux welcome command-line tool" aether-welcome.asp
 } > "$REPO/index.txt"

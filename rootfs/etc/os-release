@@ -1,9 +1,9 @@
 NAME="Aether Linux"
 ID=aether
-VERSION_ID="0.6.0"
-VERSION="0.6.0 (Dawn)"
-VERSION_CODENAME=dawn
-PRETTY_NAME="Aether Linux 0.6.0 (Dawn)"
+VERSION_ID="0.7.0"
+VERSION="0.7.0 (Ember)"
+VERSION_CODENAME=ember
+PRETTY_NAME="Aether Linux 0.7.0 (Ember)"
 HOME_URL="https://github.com/a737812/aether-linux"
 SUPPORT_URL="https://github.com/a737812/aether-linux/issues"
 BUG_REPORT_URL="https://github.com/a737812/aether-linux/issues"

@@ -212,6 +212,8 @@ static const Builtin builtins[] = {
     { "gui_width",NAT_GUI_WIDTH,1, TY_INT, {TY_INT} },
     { "gui_height",NAT_GUI_HEIGHT,1,TY_INT, {TY_INT} },
     { "gui_rect", NAT_GUI_RECT, 6, TY_INT, {TY_INT,TY_INT,TY_INT,TY_INT,TY_INT,TY_INT} },
+    { "gui_button", NAT_GUI_BUTTON, 6, TY_INT, {TY_INT,TY_INT,TY_INT,TY_INT,TY_INT,TY_STR} },
+    { "gui_click_hit", NAT_GUI_CLICK_HIT, 4, TY_INT, {TY_INT,TY_INT,TY_INT,TY_INT} },
     { "exec_cmd", NAT_EXEC_CMD, 1, TY_INT, {TY_STR} },
     { NULL, 0, 0, 0, {0} }
 };

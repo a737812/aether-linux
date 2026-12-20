@@ -29,7 +29,13 @@
 - [x] 修复：`aetherctl status` 字面量 `\n`、motd 按 runlevel 生成、`services.conf` 启用 syslog 服务并由 aetherd 监管重启、`os-release` 去掉非标准 `ID_LIKE`、应用安装后启动器自动刷新
 - [ ] **SELinux**：评估后默认不启用 —— 仍是单用户 root、initramfs 启动、无 libselinux/策略工具链，开启成本远高于收益；目前用「只读 /system + aet 只写用户区 + 权限最小化」达成同等隔离。等引入多用户/服务账户或应用权限沙箱时再启用（内核已可随时加 `CONFIG_SECURITY_SELINUX`）。
 
-## 0.6.0 "Dawn"（当前）
+## 0.7.0 "Ember"（当前）
+
+- [x] **Aether GUI 控件库**（字节码应用）：新增内建 `gui_button(fd,x,y,w,h,label)`（标准按钮）与 `gui_click_hit(x,y,w,h)`（点击命中并消费），avm 解释器与 aot AOT 通路同步（native 30/31）；已用脚本化鼠标事件端到端验证点击后计数变化
+- [x] 新示例包 `counter.axp`（预装）：Counter 应用演示 3 个按钮 +1 / -1 / Reset 与 gui_click_hit
+- [x] 手机版最近任务（Recents）新增 **Clear all** 按钮：一键关闭所有窗口并回到启动器
+
+## 0.6.0 "Dawn"
 
 - [x] **控制中心（Control Center）**：桌面点面板右侧时钟 / 手机版点状态栏右侧时间打开：
   - 亮���滑块 + `−`/`+`
@@ -54,7 +60,7 @@
 - [x] 截图快捷键：`F12` / `SysRq` → `/home/aether/Pictures/screenshot-YYYYMMDD-HHMMSS.bmp`
 - [x] Android 应用、arm64 构建、Aether Store、手机版等随 0.4.0 一并发版
 
-## 0.7 规划（未完成，按优先级）
+## 0.8 规划（未完成，按优先级）
 
 - [ ] 根盘 + overlay 全盘持久化（当前仍为关键目录绑定）
 - [ ] `aurora-login` 登录管理器与多用户切换
@@ -69,7 +75,7 @@
 - [ ] AetherRT JIT（avm 内嵌执行编译）
 - [ ] Java 字节码 / WebAssembly 转译到 `.abc` 的兼容层
 - [x] 图形基础：`gui_open/fill/text/flush/poll/evt_a/evt_b`（0.1 起）
-- [ ] 图形工具包（按钮/输入框/列表控件库，供 .axp 使用）
+- [x] 图形工具包基础：`gui_button` / `gui_click_hit`（0.7.0）；输入框 / 列表控件仍待做
 - [ ] 音频子系统与媒体播放器 .axp
 - [x] 开发者中心（基础）：`aet init <name>` 模板脚手架（0.4.0）
 - [ ] SELinux / 应用沙箱（多用户落地后再评估）

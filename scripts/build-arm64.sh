@@ -17,7 +17,7 @@
 #   FORCE=1 rebuild even if outputs exist   SMOKE_TIMEOUT=180
 #   SMOKE_NIC=1 attach a virtio-net-pci NIC   SMOKE_SCREENSHOT=1 best effort
 #   PREINSTALL=1 install the example .asp/.axp into the rootfs (via host aet)
-#   QEMU=qemu-system-aarch64   AETHER_VERSION=0.6.0
+#   QEMU=qemu-system-aarch64   AETHER_VERSION=0.7.0
 #
 # Host packages expected (see .github/workflows/arm64.yml):
 #   build-essential bison flex bc libssl-dev libelf-dev libncurses-dev cpio
@@ -41,7 +41,7 @@ SMOKE_NIC="${SMOKE_NIC:-1}"
 SMOKE_SCREENSHOT="${SMOKE_SCREENSHOT:-1}"
 PREINSTALL="${PREINSTALL:-1}"
 QEMU="${QEMU:-qemu-system-aarch64}"
-AETHER_VERSION="${AETHER_VERSION:-0.6.0}"
+AETHER_VERSION="${AETHER_VERSION:-0.7.0}"
 KFRAG="${KFRAG:-$ROOT/scripts/aether-arm64.config}"
 
 SYSROOT="${SYSROOT:-/usr/aarch64-linux-gnu}"

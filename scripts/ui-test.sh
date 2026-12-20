@@ -82,6 +82,10 @@ run_desktop phone-qs AURORA_W=480 AURORA_H=854 AURORA_MOBILE=1 AURORA_QS=1 \
   AURORA_DEMO_APP=/nonexistent
 cp "$T/shots/phone-qs.png" "$OUT/screens/quick-phone.png" 2>/dev/null || true
 
+echo "[ui-test] desktop 1024x768 Counter (GUI toolkit bytecode app via avm)"
+"$BIN/abcc" "$ROOT/packages/counter/app.a" -o "$T/counter.abc" >/dev/null
+run_desktop desktop-counter AURORA_W=1024 AURORA_H=768 AURORA_DEMO_APP="$BIN/avm run $T/counter.abc"
+
 echo "[ui-test] desktop 1024x768 + Aether Store"
 run_desktop desktop-store AURORA_W=1024 AURORA_H=768 \
   AURORA_DEMO_APP="$BIN/aurora-store"

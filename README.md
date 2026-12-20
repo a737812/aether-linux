@@ -33,6 +33,7 @@
 | 其它 | `aet upgrade` / `aet upgrade --all`、`aet init <name>` 开发者脚手架、`F12`/`SysRq` 截图到 `~/Pictures/*.bmp` | 0.4.0 |
 | 控制中心 | 点击（手机版）状态栏时间 /（桌面版）面板时钟 → 控制中心：亮度滑块、8 个快捷磁贴（亮度预设/壁纸/导航/勿扰/截图/设置/重启/关机）、通知历史 + Clear、网络与运行时间状态行 | 0.6.0；勿扰模式下通知只入历史不弹 toast |
 | 应用持久化 | 持久化盘同时绑定 `/usr/share/applications`、`/usr/share/aether/apps`、`/opt`，安装的第三方应用重启后图标与文件不丢 | 0.5.0 修复 |
+| GUI 控件库 | 字节码 `.axp` 可用 `gui_button(fd,x,y,w,h,label)` 画标准按钮、`gui_click_hit(x,y,w,h)` 判断点击命中（`gui_poll` 返回 2 时）；示例包 `counter.axp`（预装）演示 | 0.7.0，需 abcc ≥ 0.7 |
 | 应用商店 | Store 识别 `org.aether.*` 安装名（`hello` ↔ `org.aether.hello`），已安装显示 **Uninstall**，点一下即卸载 | 0.5.0 |
 | Android 应用 | `android/`（GitHub Actions 构建 APK） | 一个 APK 可启动 **Phone 手机版** 或 **Desktop 电脑版**界面，内置应用仓库（真实拉取索引 + sha256 校验 + 一键安装） |
 
@@ -64,7 +65,7 @@ aet install fib     # 远程拉包（sha256 校验 → AOT → 安装）
 git push  # 或 Actions 页面手动 Run workflow
 
 # 本地运行构建出的镜像（桌面版）
-qemu-system-x86_64 -m 512 -cdrom aether-linux-0.6.0-x86_64.iso
+qemu-system-x86_64 -m 512 -cdrom aether-linux-0.7.0-x86_64.iso
 
 # 手机版（或在 GRUB 菜单选择 "Phone mode"）
 qemu-system-x86_64 -m 512 -kernel out/vmlinuz -initrd out/initrd.cpio.gz \
@@ -102,4 +103,4 @@ scripts/    构建脚本（内核、busybox、tcc、rootfs、ISO、arm64）与�
 4. **系统区只读，用户包隔离**：`/system` 只读，`aet` 只能写 `/opt/aet`、`/var`、`/home`（SELinux 暂不启用，理由见 `docs/ROADMAP.md`）。
 5. **一切可复现**：全部在 GitHub Actions 从源码构建，产出 ISO、arm64 镜像、Android APK 与示例包。
 
-版本：**0.6.0 "Dawn"** · 许可：Apache-2.0
+版本：**0.7.0 "Ember"** · 许可：Apache-2.0

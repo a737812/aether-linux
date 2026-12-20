@@ -544,6 +544,11 @@ static int recents_card_rect(int i, int *x, int *y, int *w, int *h) {
     if (*y + ch > SH - NAV_H - 8) return 0;
     return 1;
 }
+static void recents_clear_rect(int *x, int *y, int *w, int *h) {
+    *w = 140; *h = 34;
+    *x = (SW - *w) / 2;
+    *y = SH - NAV_H - *h - 14;
+}
 
 /* ---------------- input ---------------- */
 static int key2ascii(unsigned short code, int shift) {
@@ -713,6 +718,14 @@ static void mouse_event(int type, int button) {
                         win_focus(i);
                         recents_open = 0;
                         break;
+                    }
+                }
+                {
+                    int cbx, cby, cbw, cbh;
+                    recents_clear_rect(&cbx, &cby, &cbw, &cbh);
+                    if (mx >= cbx && mx < cbx + cbw && my >= cby && my < cby + cbh) {
+                        while (nwin > 0) win_destroy(nwin - 1);
+                        nav_home();
                     }
                 }
                 return;
@@ -892,6 +905,12 @@ static void draw_recents(unsigned int *s) {
         fill_rect(s, SW, SH, x, y, w, 1, 0x2c3f86);
         text_draw_clip(s, SW, SH, x + 14, y + 12, C_TEXT, wins[i].title[0] ? wins[i].title : "Window", w - 24);
         text_draw(s, SW, SH, x + 14, y + 34, C_MUTED, wins[i].minimized ? "background - tap to switch" : "active - tap to switch");
+    }
+    {
+        int bx, by, bw, bh;
+        recents_clear_rect(&bx, &by, &bw, &bh);
+        fill_rect(s, SW, SH, bx, by, bw, bh, 0x5a2330);
+        text_draw(s, SW, SH, bx + (bw - 72) / 2, by + 9, C_TEXT, "Clear all");
     }
 }
 

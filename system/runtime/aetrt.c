@@ -92,6 +92,9 @@ typedef struct {
     int64_t ev_a, ev_b;
 } RtGui;
 static RtGui g_gui[RT_MAX_GUI];
+/* last mouse-down position (client coords), consumed by gui_click_hit() */
+static int64_t g_click_x = 0, g_click_y = 0;
+static int g_click_valid = 0;
 
 static RtGui *gui_find(int fd) {
     int i;
@@ -226,7 +229,8 @@ int64_t aetrt_native(int idx, const int64_t *a, int argc) {
         g->ev_a = 0; g->ev_b = 0;
         switch (ev.type) {
         case AGP_EV_KEY:        g->ev_a = ev.v[0]; return 1;
-        case AGP_EV_MOUSE_DOWN: g->ev_a = ev.v[0]; g->ev_b = ev.v[1]; return 2;
+        case AGP_EV_MOUSE_DOWN: g->ev_a = ev.v[0]; g->ev_b = ev.v[1];
+            g_click_x = ev.v[0]; g_click_y = ev.v[1]; g_click_valid = 1; return 2;
         case AGP_EV_MOUSE_UP:   g->ev_a = ev.v[0]; g->ev_b = ev.v[1]; return 3;
         case AGP_EV_MOUSE_MOVE: g->ev_a = ev.v[0]; g->ev_b = ev.v[1]; return 4;
         case AGP_EV_CLOSE:      return 5;
@@ -249,6 +253,40 @@ int64_t aetrt_native(int idx, const int64_t *a, int argc) {
     case NAT_GUI_HEIGHT: {
         RtGui *g = gui_find((int)a[0]);
         return g ? g->h : 0;
+    }
+    case NAT_GUI_BUTTON: {
+        int fd = (int)a[0], x = (int)a[1], y = (int)a[2], w = (int)a[3], h = (int)a[4];
+        const char *lbl = (const char *)(intptr_t)a[5];
+        RtGui *g = gui_find(fd);
+        if (!lbl) lbl = "";
+        if (g) {
+            if (x < 0) x = 0;
+            if (y < 0) y = 0;
+            if (x + w > g->w) w = g->w - x;
+            if (y + h > g->h) h = g->h - y;
+        }
+        if (w <= 0 || h <= 0) return 0;
+        agp_fill(fd, x, y, w, h, 0x22305f);
+        agp_rect(fd, x, y, w, h, 0x5b8cff, 1);
+        agp_fill(fd, x + 1, y + 1, w - 2, 2, 0x7df9ff);
+        {
+            int tw = (int)strlen(lbl) * 8;
+            int tx = x + (w - tw) / 2;
+            int ty = y + (h - 16) / 2;
+            if (tx < x + 4) tx = x + 4;
+            if (ty < y + 2) ty = y + 2;
+            agp_text(fd, tx, ty, 0xe8ecff, lbl);
+        }
+        return 1;
+    }
+    case NAT_GUI_CLICK_HIT: {
+        int64_t x = a[0], y = a[1], w = a[2], h = a[3];
+        if (!g_click_valid) return 0;
+        if (g_click_x >= x && g_click_x < x + w && g_click_y >= y && g_click_y < y + h) {
+            g_click_valid = 0;
+            return 1;
+        }
+        return 0;
     }
     case NAT_EXEC_CMD: {
         const char *cmd = (const char *)(intptr_t)a[0];

@@ -66,14 +66,14 @@ jobs:
         run: bash scripts/ui-test.sh
 
       - name: QEMU smoke test (boot to Aurora Desktop + phone mode)
-        run: bash scripts/smoke-test.sh out/aether-linux-0.6.0-x86_64.iso
+        run: bash scripts/smoke-test.sh out/aether-linux-0.7.0-x86_64.iso
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: aether-linux-0.6.0-x86_64
+          name: aether-linux-0.7.0-x86_64
           path: |
-            out/aether-linux-0.6.0-x86_64.iso
+            out/aether-linux-0.7.0-x86_64.iso
             out/initrd.cpio.gz
             out/screens/desktop.png
             out/screens/mobile.png
@@ -96,11 +96,11 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --title "Aether Linux ${TAG}" \
-              --notes "Aether Linux 0.6.0 \"Dawn\" — own init (aetherd), package manager (aet) with .asp/.axp + official/community remote sources, ART-like runtime (AetherRT .abc/.oat), Aurora Desktop. New in 0.6.0: Control Center (tap the clock / status-bar time) with 8 quick tiles (Brightness preset, Wallpaper, Navigation, Do Not Disturb, Screenshot, Settings, Reboot, Power off), brightness slider, notification history with Clear, live network + uptime status line, toast notifications (suppressed by Do Not Disturb). Carried over: persistent app entries across reboots, Store install/uninstall, HTTPS CA fix, Settings app, aet upgrade/init, Phone edition, read-only /system, Aether Store, aarch64 + Android builds."
+              --notes "Aether Linux 0.7.0 \"Ember\" — own init (aetherd), package manager (aet) with .asp/.axp + official/community remote sources, ART-like runtime (AetherRT .abc/.oat), Aurora Desktop. New in 0.7.0: Aether GUI toolkit for bytecode .axp apps (gui_button + gui_click_hit + gui_rect, verified end-to-end), new Counter sample app (counter.axp, preinstalled) demonstrating buttons, Recents screen now has a Clear all button. Carried over: Control Center, Settings, HTTPS CA fix, persistent apps, Store install/uninstall, Phone edition, read-only /system, aarch64 + Android builds."
           fi
           # other workflows (android / arm64) may have created the release first — always upload
           gh release upload "$TAG" --clobber \
-            out/aether-linux-0.6.0-x86_64.iso \
+            out/aether-linux-0.7.0-x86_64.iso \
             out/screens/desktop.png \
             out/screens/mobile.png \
             out/screens/store-phone.png \
@@ -109,4 +109,4 @@ jobs:
             out/serial.log \
             out/serial-boot2.log \
             out/serial-phone.log \
-            out/repo/hello.axp out/repo/fib.axp out/repo/native-hello.axp out/repo/aether-welcome.asp
+            out/repo/hello.axp out/repo/fib.axp out/repo/counter.axp out/repo/native-hello.axp out/repo/aether-welcome.asp

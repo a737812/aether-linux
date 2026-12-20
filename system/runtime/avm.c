@@ -12,11 +12,12 @@ static AbcProgram g_prog;
 static int64_t *g_globals = NULL;
 static int g_depth = 0;
 
-/* argument count per native index 0..29 */
-static const unsigned char native_argc[30] = {
+/* argument count per native index 0..31 */
+static const unsigned char native_argc[32] = {
     1, 1, 1, 1, 2, 2, 0, 1, 0, 0,
     1, 1, 2, 0, 1, 1, 1, 3, 3, 1,
-    6, 5, 1, 1, 1, 1, 1, 1, 6, 1
+    6, 5, 1, 1, 1, 1, 1, 1, 6, 1,
+    6, 4
 };
 
 static int32_t rd_i32(const uint8_t *c) {
@@ -154,7 +155,7 @@ static int64_t vm_call(uint32_t fidx, const int64_t *args) {
         case OP_CALLN: {
             if (pc + 4 > n) goto bad;
             uint32_t ni = rd_u32(c + pc); pc += 4;
-            if (ni >= 30 || sp < native_argc[ni]) goto bad;
+            if (ni >= 32 || sp < native_argc[ni]) goto bad;
             int ac = native_argc[ni];
             int64_t r = aetrt_native((int)ni, &st[sp - ac], ac);
             sp -= ac;

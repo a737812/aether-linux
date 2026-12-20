@@ -1,0 +1,11 @@
+type=application
+id=org.aether.counter
+name=Counter
+name.zh=计数器
+version=1.0.0
+mode=bytecode
+entry=code/app.abc
+category=Utility
+description=GUI toolkit demo: gui_button + gui_click_hit
+description.zh=控件库演示：按钮与点击命中
+permissions=gui

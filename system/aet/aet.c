@@ -19,7 +19,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 
-#define VERSION "0.6.0"
+#define VERSION "0.7.0"
 
 static const char *g_root = "";
 static char g_rootbuf[512];
@@ -932,7 +932,7 @@ int main(int argc, char **argv) {
     }
     const char *cmd = argv[1];
     if (strcmp(cmd, "version") == 0 || strcmp(cmd, "--version") == 0) {
-        printf("aet %s (Aether Linux 0.6.0 Dawn)\n", VERSION);
+        printf("aet %s (Aether Linux 0.7.0 Ember)\n", VERSION);
         return 0;
     }
     if (strcmp(cmd, "build") == 0) return cmd_build(argc, argv);

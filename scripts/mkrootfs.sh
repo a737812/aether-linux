@@ -34,7 +34,7 @@ for b in aetherctl aet avm aot abcc abcasm aurora-desktop aurora-term aurora-fil
   install -m 0755 "$OUT/bin/$b" "$ROOTFS/system/bin/$b"
   ln -sf "/system/bin/$b" "$ROOTFS/usr/bin/$b"
 done
-echo "Aether Linux 0.6.0" > "$ROOTFS/system/VERSION"
+echo "Aether Linux 0.7.0" > "$ROOTFS/system/VERSION"
 ( cd "$ROOTFS/system/bin" && sha256sum * > "$ROOTFS/system/manifest.sha256" )
 ln -sf /sbin/aetherd "$ROOTFS/sbin/init"
 
@@ -102,6 +102,7 @@ export AET_ROOT="$ROOTFS" AET_REPO="$ROOTFS/usr/share/aether/repo"
 export AET_AOT="$OUT/bin/aot"
 "$OUT/bin/aet" install hello
 "$OUT/bin/aet" install fib
+"$OUT/bin/aet" install counter
 "$OUT/bin/aet" install native-hello
 "$OUT/bin/aet" install aether-welcome
 echo "[rootfs] installed.db:"; cat "$ROOTFS/var/lib/aet/installed.db"
