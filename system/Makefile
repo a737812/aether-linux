@@ -15,10 +15,10 @@ $(BIN):
 
 $(BIN)/aetherd: init/aetherd.c | $(BIN)
 	$(CC) $(CFLAGS) -o $@ $<
-$(BIN)/aetherctl: init/aetherctl.c | $(BIN)
-	$(CC) $(CFLAGS) -o $@ $<
-$(BIN)/aet: aet/aet.c aet/zip.c aet/sha256.c | $(BIN)
-	$(CC) $(CFLAGS) -o $@ aet/aet.c aet/zip.c aet/sha256.c -lz
+$(BIN)/aetherctl: init/aetherctl.c aet/sha256.c | $(BIN)
+	$(CC) $(CFLAGS) -o $@ init/aetherctl.c aet/sha256.c
+$(BIN)/aet: aet/aet.c aet/zip.c aet/sha256.c aet/rsa.c | $(BIN)
+	$(CC) $(CFLAGS) -o $@ aet/aet.c aet/zip.c aet/sha256.c aet/rsa.c -lz
 $(BIN)/avm: $(RUNTIME_SRC) runtime/abc.h runtime/aetrt.h | $(BIN)
 	$(CC) $(CFLAGS) -o $@ runtime/avm.c runtime/abc.c runtime/aetrt.c runtime/agp_rt.c
 $(BIN)/aot: runtime/aot.c runtime/abc.c | $(BIN)
@@ -27,8 +27,8 @@ $(BIN)/abcc: runtime/abcc.c runtime/abc.c | $(BIN)
 	$(CC) $(CFLAGS) -o $@ runtime/abcc.c runtime/abc.c
 $(BIN)/abcasm: runtime/abcasm.c runtime/abc.c | $(BIN)
 	$(CC) $(CFLAGS) -o $@ runtime/abcasm.c runtime/abc.c
-$(BIN)/aurora-desktop: aurora/aurora-desktop.c common/agp.h common/font8x16.h | $(BIN)
-	$(CC) $(CFLAGS) -o $@ aurora/aurora-desktop.c
+$(BIN)/aurora-desktop: aurora/aurora-desktop.c aet/sha256.c common/agp.h common/font8x16.h | $(BIN)
+	$(CC) $(CFLAGS) -o $@ aurora/aurora-desktop.c aet/sha256.c
 
 $(BIN)/aurora-term: aurora/aurora-term.c $(COMMON_UI) common/ui.h common/agp.h | $(BIN)
 	$(CC) $(CFLAGS) -o $@ aurora/aurora-term.c $(COMMON_UI)

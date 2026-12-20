@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 
 static AbcProgram g_prog;
 static int64_t *g_globals = NULL;
@@ -241,6 +244,51 @@ static void disasm(AbcProgram *p) {
     }
 }
 
+/* JIT: on first run, translate the .abc to a native .oat on the spot (aot) and
+ * execute it; later runs reuse the cached ELF. Falls back to the interpreter when
+ * aot is unavailable or fails. Disable with AETHER_JIT=0. */
+static void jit_try_exec(const char *abcpath, int argc, char **argv, int argi) {
+    const char *jit = getenv("AETHER_JIT");
+    if (jit && strcmp(jit, "0") == 0) return;
+    const char *aotbin = getenv("AETHER_AOT_BIN");
+    if (!aotbin || !*aotbin) aotbin = "/usr/bin/aot";
+    if (access(aotbin, X_OK) != 0) return;
+    struct stat st;
+    if (stat(abcpath, &st) != 0) return;
+    unsigned h = 2166136261u;
+    for (const char *p = abcpath; *p; p++) { h ^= (unsigned char)*p; h *= 16777619u; }
+    h ^= (unsigned)(st.st_size & 0xffffffff); h *= 16777619u;
+    h ^= (unsigned)(st.st_mtime & 0xffffffff); h *= 16777619u;
+    const char *cd = getenv("AETHER_JIT_DIR");
+    if (!cd || !*cd) cd = "/tmp/aether-jit";
+    char dir[256], oat[320], tmp[340];
+    snprintf(dir, sizeof(dir), "%s", cd);
+    mkdir(dir, 0777);
+    snprintf(oat, sizeof(oat), "%s/%08x.oat", dir, h);
+    if (access(oat, X_OK) != 0) {
+        snprintf(tmp, sizeof(tmp), "%s/%08x.tmp", dir, h);
+        unlink(tmp);
+        pid_t pid = fork();
+        if (pid == 0) {
+            int dn = open("/dev/null", O_WRONLY);
+            if (dn >= 0) { dup2(dn, 1); dup2(dn, 2); }
+            execl(aotbin, "aot", abcpath, "-o", tmp, (char *)NULL);
+            _exit(127);
+        }
+        int stt = 0;
+        waitpid(pid, &stt, 0);
+        if (stt != 0 || access(tmp, X_OK) != 0) { unlink(tmp); return; }
+        rename(tmp, oat);
+    }
+    int n = argc - argi;
+    char **nargv = (char **)calloc((size_t)n + 2, sizeof(char *));
+    if (!nargv) return;
+    nargv[0] = oat;
+    for (int i = 1; i < n; i++) nargv[i] = argv[argi + i];
+    nargv[n] = NULL;
+    execv(oat, nargv);
+}
+
 int main(int argc, char **argv) {
     int argi = 1;
     int dis = 0;
@@ -254,6 +302,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "usage: avm run <app.abc> [args...]\n");
         return 2;
     }
+    if (!dis) jit_try_exec(argv[argi], argc, argv, argi);
     if (abc_load(argv[argi], &g_prog) < 0) return 1;
     if (dis) { disasm(&g_prog); return 0; }
     g_globals = (int64_t *)calloc(g_prog.nglob ? g_prog.nglob : 1, sizeof(int64_t));

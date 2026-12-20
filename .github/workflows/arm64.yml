@@ -28,7 +28,7 @@ env:
   KVER: 6.6.63
   BBVER: 1.36.1
   ZLIBVER: 1.3.1
-  AETHER_VERSION: 2.0.0
+  AETHER_VERSION: 2.1.0
 
 jobs:
   build:
@@ -126,7 +126,7 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --title "Aether Linux ${TAG}" \
-              --notes "Aether Linux 2.0.0 \"Zenith\" — arm64 (aarch64) port: Linux 6.6 LTS Image + initrd.cpio.gz, static busybox, aetherd/aet/avm/abcc/Aurora Desktop cross built for arm64, QEMU serial boot log. Boot it with: qemu-system-aarch64 -M virt -cpu cortex-a57 -m 512 -nographic -kernel Image -initrd initrd.cpio.gz -append \"console=ttyAMA0,115200 rdinit=/sbin/init\" -device virtio-gpu-pci" \
+              --notes "Aether Linux 2.1.0 \"Lumen\" — arm64 (aarch64) port: Linux 6.6 LTS Image + initrd.cpio.gz, static busybox, aetherd/aet/avm/abcc/Aurora Desktop cross built for arm64, QEMU serial boot log. Boot it with: qemu-system-aarch64 -M virt -cpu cortex-a57 -m 512 -nographic -kernel Image -initrd initrd.cpio.gz -append \"console=ttyAMA0,115200 rdinit=/sbin/init\" -device virtio-gpu-pci" \
               || true
           fi
           shopt -s nullglob

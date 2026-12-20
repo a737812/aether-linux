@@ -14,14 +14,14 @@
 
 | Desktop | Phone edition | Aether Store | Root Manager |
 |---|---|---|---|
-| ![desktop](https://github.com/a737812/aether-linux/releases/download/v2.0.0/desktop.png) | ![phone](https://github.com/a737812/aether-linux/releases/download/v2.0.0/mobile.png) | ![store](https://github.com/a737812/aether-linux/releases/download/v2.0.0/store-phone.png) | ![settings](https://github.com/a737812/aether-linux/releases/download/v2.0.0/settings-phone.png) |
+| ![desktop](https://github.com/a737812/aether-linux/releases/download/v2.1.0/desktop.png) | ![phone](https://github.com/a737812/aether-linux/releases/download/v2.1.0/mobile.png) | ![store](https://github.com/a737812/aether-linux/releases/download/v2.1.0/store-phone.png) | ![settings](https://github.com/a737812/aether-linux/releases/download/v2.1.0/settings-phone.png) |
 
 **60 秒体验**：
 
 ```bash
-qemu-system-x86_64 -m 512 -cdrom aether-linux-2.0.0-x86_64.iso
+qemu-system-x86_64 -m 512 -cdrom aether-linux-2.1.0-x86_64.iso
 # 带持久化盘（首次自动格式化 ext2）
-qemu-system-x86_64 -m 512 -cdrom aether-linux-2.0.0-x86_64.iso -drive file=aether.img,format=raw,if=virtio
+qemu-system-x86_64 -m 512 -cdrom aether-linux-2.1.0-x86_64.iso -drive file=aether.img,format=raw,if=virtio
 ```
 
 **为什么是 Aether**：没有预装广告 / 遥测 / 账号绑定 / 不可卸载应用；用户态每一层都是本仓库的 C 代码（约 1.5 万行）；
@@ -71,6 +71,12 @@ qemu-system-x86_64 -m 512 -cdrom aether-linux-2.0.0-x86_64.iso -drive file=aethe
 | 文件夹增强 | 文件夹面板 **Rename**（用屏幕/实体键盘输入）、文件夹内长按应用移出文件夹 | 2.0.0 |
 | 浏览器增强 | CSS `body` 背景色、`<form>`/`<input>` 文本输入（点击字段编辑，Enter 提交 GET）、提交按钮；有 curl 时使用 cookie jar | 2.0.0 |
 | 日志查看器 | 预装 **Logs**（`aurora-logs`）：浏览 `/var/log` 并查看 `aether.log` / `modules.log` / `aurora-desktop.log` 尾部 | 2.0.0 |
+| 中文字形 | 桌面文字渲染支持 UTF-8：ASCII 用 8×16 点阵，中文用生成的 16×16 点阵（`common/font16_cjk.h`，7459 个 GB2312 字符 + 常用标点，来源 Noto Sans CJK SC） | 2.1.0 |
+| 非对称签名 | `aet` 内置 RSA-2048（PKCS#1 v1.5 / SHA-256，自写 Montgomery 大数，无 OpenSSL 依赖）验签；`tools/sign_repo.py` 签名生成 512 位十六进制 `.sig`；`/etc/aether/repo.pub` 可替换公钥；旧 HMAC 签名兼容 | 2.1.0 |
+| 锁屏密码 | `aetherctl set-lockpass <pw>` / `clear-lockpass`；密码 SHA-256 存入 `desktop.conf` 的 `lock_pw`，锁屏显示圆点掩码 | 2.1.0 |
+| AetherRT JIT | `avm` 首次运行把 `.abc` 现场用 `aot` 编译为原生 `.oat` 并缓存到 `/tmp/aether-jit` 后直接执行，之后复用缓存，失败回退解释器（`AETHER_JIT=0` 关闭） | 2.1.0 |
+| Java / WASM 转译 | `tools/java2a.py`（Java .class 子集：int、局部变量、分支、静态方法、`System.out.println/print`）与 `tools/wasm2a.py`（WASM 子集：i32 运算、局部变量、if/else/loop、调用、`env.print`）输出 Aether-C，由 `abcc` 编成 `.abc`；`tools/test_transpilers.sh` 自测 | 2.1.0 |
+| SELinux | 内核配置编入 SELinux LSM（`CONFIG_SECURITY_SELINUX=y` 等）；initramfs 尚无策略，运行时保持未激活 | 2.1.0 |
 | 应用商店 | Store 识别 `org.aether.*` 安装名（`hello` ↔ `org.aether.hello`），已安装显示 **Uninstall**，点一下即卸载 | 0.5.0 |
 | Android 应用 | `android/`（GitHub Actions 构建 APK） | 一个 APK 可启动 **Phone 手机版** 或 **Desktop 电脑版**界面，内置应用仓库（真实拉取索引 + sha256 校验 + 一键安装） |
 
@@ -102,7 +108,7 @@ aet install fib     # 远程拉包（sha256 校验 → AOT → 安装）
 git push  # 或 Actions 页面手动 Run workflow
 
 # 本地运行构建出的镜像（桌面版）
-qemu-system-x86_64 -m 512 -cdrom aether-linux-2.0.0-x86_64.iso
+qemu-system-x86_64 -m 512 -cdrom aether-linux-2.1.0-x86_64.iso
 
 # 手机版（或在 GRUB 菜单选择 "Phone mode"）
 qemu-system-x86_64 -m 512 -kernel out/vmlinuz -initrd out/initrd.cpio.gz \
@@ -140,4 +146,4 @@ scripts/    构建脚本（内核、busybox、tcc、rootfs、ISO、arm64）与�
 4. **系统区只读，用户包隔离**：`/system` 只读，`aet` 只能写 `/opt/aet`、`/var`、`/home`（SELinux 暂不启用，理由见 `docs/ROADMAP.md`）。
 5. **一切可复现**：全部在 GitHub Actions 从源码构建，产出 ISO、arm64 镜像、Android APK 与示例包。
 
-版本：**2.0.0 "Zenith"** · 许可：Apache-2.0
+版本：**2.1.0 "Lumen"** · 许可：Apache-2.0

@@ -8,6 +8,7 @@
 #define _GNU_SOURCE
 #include "zip.h"
 #include "sha256.h"
+#include "rsa.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,7 +20,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 
-#define VERSION "2.0.0"
+#define VERSION "2.1.0"
 
 static const char *g_root = "";
 static char g_rootbuf[512];
@@ -400,6 +401,10 @@ static int remote_urls(char urls[][200], int max) {
     return n;
 }
 
+/* default repository signing public key (RSA-2048 modulus, hex). A different key can be
+ * installed in /etc/aether/repo.pub; signatures are hex in <file>.sig: 512 hex = RSA-2048, 64 hex = legacy HMAC. */
+static const char *DEFAULT_RSA_N = "d0af9fe2ccb7d2bfd8cd380a3c40bdecd9ae849b741ce9e445c69db4d885c57985547eeaf03d9ea7f64f103a6c517c35b49198ec6cf59ad24b95fbfc22fd5ddbd2cb8138146cf8cc4ed3b93813a83e208dd0759e2953f0fc2c1a1a109374ba348f3d98912f0af3d9d6e217cd9d9cc9984949a29822b7e97071e85fe0919481b42749dfb02d888af1d9c6bca7be38d47b67382dabdbae6b7c0d01df68b555f47bf4ddbd517f9b1724ac758b4dbca453db9fbdfe2c37e778f87f0d39386958980f40009720180e6533e0e54f3babedf36e6b636c8877339df7a02d56c4dd777439d06a36f8afee90b9d7bfb35adad025ad9bc43aaa6334b9e051e216daf01e94c5";
+
 /* ---- repository signature (HMAC-SHA256, key in /etc/aether/repo.key) ---- */
 static const char *repo_key(size_t *klen) {
     static char key[128];
@@ -465,6 +470,38 @@ static int verify_repo_index(const char *index_path, const char *sig_path) {
     }
     expect[k] = 0;
     free(sigraw);
+    if (strlen(expect) == 512) {
+        /* asymmetric signature: RSA-2048 PKCS#1 v1.5 over SHA-256 */
+        char pubhex[520];
+        snprintf(pubhex, sizeof(pubhex), "%s", DEFAULT_RSA_N);
+        char ppath[600];
+        snprintf(ppath, sizeof(ppath), "%s", rp("/etc/aether/repo.pub"));
+        FILE *pf = fopen(ppath, "r");
+        if (pf) {
+            char pl[600];
+            if (fgets(pl, sizeof(pl), pf)) {
+                size_t l = strlen(pl);
+                while (l > 0 && (pl[l - 1] == '\n' || pl[l - 1] == '\r' || pl[l - 1] == ' ')) pl[--l] = 0;
+                if (l == 512) snprintf(pubhex, sizeof(pubhex), "%s", pl);
+            }
+            fclose(pf);
+        }
+        unsigned char sig[256];
+        for (int i = 0; i < 256; i++) {
+            char b[3] = { expect[i * 2], expect[i * 2 + 1], 0 };
+            if (!((b[0] >= '0' && b[0] <= '9') || (b[0] >= 'a' && b[0] <= 'f'))) { free(data); return -1; }
+            sig[i] = (unsigned char)strtoul(b, NULL, 16);
+        }
+        char dhex[65];
+        sha256_hex(data, sz, dhex);
+        unsigned char dig[32];
+        for (int i = 0; i < 32; i++) {
+            char b[3] = { dhex[i * 2], dhex[i * 2 + 1], 0 };
+            dig[i] = (unsigned char)strtoul(b, NULL, 16);
+        }
+        free(data);
+        return rsa_verify_sha256(pubhex, "010001", sig, 256, dig) ? 1 : -1;
+    }
     size_t kl = 0;
     const char *key = repo_key(&kl);
     char got[65];
@@ -994,7 +1031,7 @@ static int cmd_init(int argc, char **argv) {
     char buf[1024], id[160];
     snprintf(id, sizeof(id), "org.example.%s", name);
     snprintf(buf, sizeof(buf),
-             "type=application\nid=%s\nname=%s\nversion=2.0.0\ndescription=%s demo app\n"
+             "type=application\nid=%s\nname=%s\nversion=2.1.0\ndescription=%s demo app\n"
              "mode=bytecode\nentry=code/app.abc\ncategory=Utility\npermissions=gui\n",
              id, name, name);
     if (write_file(p, buf, strlen(buf), 0644) < 0) { fprintf(stderr, "aet: cannot write %s\n", p); return 1; }
@@ -1040,7 +1077,7 @@ int main(int argc, char **argv) {
     }
     const char *cmd = argv[1];
     if (strcmp(cmd, "version") == 0 || strcmp(cmd, "--version") == 0) {
-        printf("aet %s (Aether Linux 2.0.0 Zenith)\n", VERSION);
+        printf("aet %s (Aether Linux 2.1.0 Lumen)\n", VERSION);
         return 0;
     }
     if (strcmp(cmd, "build") == 0) return cmd_build(argc, argv);

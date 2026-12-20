@@ -45,10 +45,10 @@
           }).join('\n\n');
         }
         return {
-          'welcome.txt': 'Welcome to Aether Linux 2.0.0 "Zenith".\n' +
+          'welcome.txt': 'Welcome to Aether Linux 2.1.0 "Lumen".\n' +
             'This handheld runs the Aether runtime on top of Android.\n' +
             'Open the Repository app to install packages from the official or community sources.',
-          'aether-release': 'NAME="Aether Linux"\nVERSION="2.0.0"\nCODENAME="Zenith"\nID=aether\nPRETTY_NAME="Aether Linux 2.0.0 (Zenith)"',
+          'aether-release': 'NAME="Aether Linux"\nVERSION="2.1.0"\nCODENAME="Lumen"\nID=aether\nPRETTY_NAME="Aether Linux 2.1.0 (Lumen)"',
           'notes.txt': noteText || '(no notes yet - create one in the Notes app)'
         };
       }

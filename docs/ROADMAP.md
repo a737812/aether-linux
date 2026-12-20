@@ -95,7 +95,17 @@
 - [x] 锁屏：大时钟 + 日期 + 锁图标 + 点击/Enter 解锁；设置 → Navigation → Lock screen on boot（`desktop.conf` 的 `lock=1`）
 - [x] 对照 Android / 主流发行版盘点缺口并补上输入与锁屏两项（见 `docs/GAPS.md`）
 
-## 2.0.0 "Zenith"（当前）— 补齐 1.x 路线图
+## 2.1.0 "Lumen"（当前）— 语言与加密
+
+- [x] 真中文字形（GB2312 7459 字 16×16 点阵，桌面 UTF-8 渲染）
+- [x] 非对称仓库签名（RSA-2048 PKCS#1 v1.5 / SHA-256，`aet` 自写 Montgomery 验签，`tools/sign_repo.py`）
+- [x] 锁屏密码（`aetherctl set-lockpass / clear-lockpass`，SHA-256）
+- [x] AetherRT JIT（首次运行现场 aot 编译 + 缓存执行）
+- [x] Java / WASM → Aether-C 转译器（子集，`tools/java2a.py` / `tools/wasm2a.py`）
+- [x] 内核编入 SELinux LSM（无策略，未激活）
+- [ ] 仍未做：硬件音频输出（用户同意跳过）、Android APK 内执行真实 .axp/.asp、SELinux 策略、JIT 手写机器码后端、转译器覆盖更多指令
+
+## 2.0.0 "Zenith"— 补齐 1.x 路线图
 
 - [x] DRM/KMS 后端（dumb buffer modeset，fbdev 回退）
 - [x] 根盘 overlay 全盘持久化（/etc /usr /opt /root /home /var）

@@ -66,14 +66,14 @@ jobs:
         run: bash scripts/ui-test.sh
 
       - name: QEMU smoke test (boot to Aurora Desktop + phone mode)
-        run: bash scripts/smoke-test.sh out/aether-linux-2.0.0-x86_64.iso
+        run: bash scripts/smoke-test.sh out/aether-linux-2.1.0-x86_64.iso
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: aether-linux-2.0.0-x86_64
+          name: aether-linux-2.1.0-x86_64
           path: |
-            out/aether-linux-2.0.0-x86_64.iso
+            out/aether-linux-2.1.0-x86_64.iso
             out/initrd.cpio.gz
             out/screens/desktop.png
             out/screens/mobile.png
@@ -96,11 +96,11 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --title "Aether Linux ${TAG}" \
-              --notes "Aether Linux 2.0.0 \"Zenith\" — the big parity release (everything left on the 1.x roadmap). New in 2.0: (1) DRM/KMS display backend: aurora-desktop modesets /dev/dri/card0 directly via dumb buffers (GETRESOURCES/GETCONNECTOR/CREATE_DUMB/ADDFB/SETCRTC/DIRTYFB, no libdrm); fbdev stays as fallback (AURORA_FBDEV=1 forces it). (2) Whole-root overlay persistence: aetherd mounts overlayfs over /etc /usr /opt /root /home /var with lower=/data/ovl/lower, upper=/data/ovl/upper (all changes persist, /system stays read-only); automatic rollback to directory binds if overlayfs is unavailable. (3) Multi-user login: preinstalled aurora-login (users.conf name:uid:fullname, aether/hacker/guest), per-user HOME + setuid, auto sign-in countdown (aether.login=0 disables). (4) Repository signatures: aet sign <file> (HMAC-SHA256 with /etc/aether/repo.key) and aet update verifies index.sig, refusing mismatched indexes (per-package sha256 still enforced). (5) Recording: F11 toggles screen recording to ~/Videos/aether-rec-<ts>/ (PPM frames, 4 fps). (6) Settings: Volume control (0-15, stored in desktop.conf) and a new Network page (interface, link state, default gateway, Renew DHCP). (7) Launcher folders: Rename with the on-screen/hardware keyboard, long-press an app inside a folder to remove it. (8) Aether Browser: body CSS background colour, <form>/<input> fields (click a field to edit, Enter submits GET), submit buttons, curl cookie-jar path when curl is present. (9) Logs app (aurora-logs): browse /var/log and read tails of aether.log / modules.log / aurora-desktop.log. Carried over: phone OSK + lock screen, folders, bookmarks, Root Manager, module system, Aether Browser, sandbox UIDs, permissions, Package Installer, Bootloader lock, Control Center, Store, Phone edition, /system read-only, aarch64 + Android builds. Not claimed: JS engine, real CJK glyphs, asymmetric ed25519 (HMAC-SHA256 used instead), hardware audio output, running real .axp inside the Android app, JIT/Java/WASM, SELinux."
+              --notes "Aether Linux 2.1.0 \"Lumen\" — language & crypto release. New: (1) Real CJK glyphs: Aurora Desktop renders UTF-8 Chinese with a 16x16 bitmap font (7459 glyphs, GB2312 + punctuation, generated from Noto Sans CJK SC into common/font16_cjk.h); ASCII keeps the 8x16 font. (2) Asymmetric repository signatures: RSA-2048 PKCS#1 v1.5 over SHA-256 verified in aet (own Montgomery bignum, no OpenSSL); tools/sign_repo.py signs index, aet update rejects mismatches; /etc/aether/repo.pub overrides the built-in key; 64-hex legacy HMAC signatures still accepted. (3) Lock-screen password: aetherctl set-lockpass <pw> / clear-lockpass (SHA-256 hash stored in desktop.conf lock_pw, masked dots on the lock screen). (4) AetherRT JIT: avm compiles .abc to native .oat on first run (aot), caches it in /tmp/aether-jit and executes it directly; later runs reuse the cache, interpreter fallback (AETHER_JIT=0 disables). (5) Java & WebAssembly transpilers: tools/java2a.py (Java .class subset: ints, locals, branches, static methods, System.out.println/print) and tools/wasm2a.py (WASM subset: i32 ops, locals, if/else, loops, calls, env.print) emit Aether-C that abcc compiles to .abc; tools/test_transpilers.sh runs the samples. (6) SELinux LSM compiled into the kernel config (CONFIG_SECURITY_SELINUX=y + bootparam/disable); no policy is loaded yet so it stays inactive. Carried over: DRM/KMS backend, overlay persistence, aurora-login, F11 recording, volume/network/logs, folders rename/remove, browser CSS/forms, OSK + lock screen, Root Manager, modules, Store, Phone edition, arm64, Android APK. Not done: hardware audio output (skipped on request), running real .axp/.asp inside the Android APK."
           fi
           # other workflows (android / arm64) may have created the release first — always upload
           gh release upload "$TAG" --clobber \
-            out/aether-linux-2.0.0-x86_64.iso \
+            out/aether-linux-2.1.0-x86_64.iso \
             out/screens/desktop.png \
             out/screens/mobile.png \
             out/screens/store-phone.png \

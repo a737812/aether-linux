@@ -28,7 +28,9 @@
 #include <linux/input.h>
 #include "../common/agp.h"
 #include "../common/font8x16.h"
+#include "../common/font16_cjk.h"
 #include "../common/drm_min.h"
+#include "../aet/sha256.h"
 static int drm_fd = -1;
 static unsigned int drm_fb_id = 0, drm_crtc_id = 0, drm_conn_id = 0;
 static unsigned char *drm_map = NULL;
@@ -117,6 +119,8 @@ static char notif[160] = "";
 static long long notif_until = 0;
 static int g_dnd = 0;
 static int g_lock_enabled = 0, locked = 0;
+static char g_lock_pw[80] = "";
+static char pwbuf[40];
 static int osk_open = 0, osk_shift = 0, osk_sym = 0;
 static void draw_lock(unsigned int *s);
 static void draw_osk(unsigned int *s);
@@ -233,34 +237,97 @@ static void blit_rect(unsigned int *dst, int dw, int dh, int dx, int dy,
     }
 }
 
-static void text_draw(unsigned int *dst, int dw, int dh, int x, int y, unsigned int color, const char *s) {
-    if (!s) return;
-    for (; *s; s++, x += 8) {
-        unsigned char c = (unsigned char)*s;
-        if (c < 32 || c > 127) c = '?';
-        const unsigned char *g = font8x16[c - 32];
-        for (int row = 0; row < 16; row++) {
-            unsigned char bits = g[row];
-            if (!bits) continue;
-            int py = y + row;
-            if (py < 0 || py >= dh) continue;
-            for (int col = 0; col < 8; col++)
-                if (bits & (0x80 >> col)) {
-                    int px = x + col;
-                    if (px >= 0 && px < dw) dst[(long)py * dw + px] = color;
-                }
+static int cjk_glyph_index(unsigned int cp) {
+    int lo = 0, hi = CJK_NGLYPHS - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        unsigned int v = cjk_cp[mid];
+        if (v == cp) return mid;
+        if (v < cp) lo = mid + 1; else hi = mid - 1;
+    }
+    return -1;
+}
+static int utf8_next(const char **ps) {
+    const unsigned char *s = (const unsigned char *)*ps;
+    unsigned int cp; int n;
+    if (s[0] < 0x80) { cp = s[0]; n = 1; }
+    else if ((s[0] & 0xE0) == 0xC0 && s[1]) { cp = ((unsigned)(s[0] & 0x1F) << 6) | (s[1] & 0x3F); n = 2; }
+    else if ((s[0] & 0xF0) == 0xE0 && s[1] && s[2]) { cp = ((unsigned)(s[0] & 0x0F) << 12) | ((unsigned)(s[1] & 0x3F) << 6) | (s[2] & 0x3F); n = 3; }
+    else if ((s[0] & 0xF8) == 0xF0 && s[1] && s[2] && s[3]) { cp = ((unsigned)(s[0] & 0x07) << 18) | ((unsigned)(s[1] & 0x3F) << 12) | ((unsigned)(s[2] & 0x3F) << 6) | (s[3] & 0x3F); n = 4; }
+    else { cp = '?'; n = 1; }
+    *ps += n;
+    return (int)cp;
+}
+static void draw_cjk_glyph(unsigned int *dst, int dw, int dh, int x, int y, unsigned int color, int gi) {
+    const unsigned char *g = cjk_bits[gi];
+    for (int row = 0; row < 16; row++) {
+        int py = y + row;
+        if (py < 0 || py >= dh) continue;
+        for (int col = 0; col < 16; col++) {
+            unsigned char bits = g[row * 2 + (col >= 8 ? 1 : 0)];
+            if (!(bits & (0x80 >> (col & 7)))) continue;
+            int px = x + col;
+            if (px >= 0 && px < dw) dst[(long)py * dw + px] = color;
         }
     }
 }
-static int text_w(const char *s) { return (int)strlen(s) * 8; }
+static void draw_ascii_glyph(unsigned int *dst, int dw, int dh, int x, int y, unsigned int color, unsigned char c) {
+    const unsigned char *g = font8x16[c - 32];
+    for (int row = 0; row < 16; row++) {
+        unsigned char bits = g[row];
+        if (!bits) continue;
+        int py = y + row;
+        if (py < 0 || py >= dh) continue;
+        for (int col = 0; col < 8; col++)
+            if (bits & (0x80 >> col)) {
+                int px = x + col;
+                if (px >= 0 && px < dw) dst[(long)py * dw + px] = color;
+            }
+    }
+}
+static void text_draw(unsigned int *dst, int dw, int dh, int x, int y, unsigned int color, const char *s) {
+    if (!s) return;
+    const char *p = s;
+    while (*p) {
+        int cp = utf8_next(&p);
+        if (cp < 128) {
+            unsigned char c = (unsigned char)cp;
+            if (c < 32) c = '?';
+            draw_ascii_glyph(dst, dw, dh, x, y, color, c);
+            x += 8;
+        } else {
+            int gi = cjk_glyph_index((unsigned)cp);
+            if (gi >= 0) { draw_cjk_glyph(dst, dw, dh, x, y, color, gi); x += 16; }
+            else { draw_ascii_glyph(dst, dw, dh, x, y, color, '?'); x += 8; }
+        }
+    }
+}
+static int text_w(const char *s) {
+    int w = 0;
+    const char *p = s ? s : "";
+    while (*p) {
+        int cp = utf8_next(&p);
+        w += (cp < 128) ? 8 : (cjk_glyph_index((unsigned)cp) >= 0 ? 16 : 8);
+    }
+    return w;
+}
 static void text_draw_clip(unsigned int *dst, int dw, int dh, int x, int y, unsigned int color, const char *s, int maxpx) {
-    char buf[256];
-    int maxc = maxpx / 8;
-    if (maxc > 255) maxc = 255;
-    if (maxc < 0) maxc = 0;
-    strncpy(buf, s ? s : "", (size_t)maxc);
-    buf[maxc] = 0;
-    text_draw(dst, dw, dh, x, y, color, buf);
+    if (!s || maxpx <= 0) return;
+    const char *p = s;
+    int used = 0;
+    while (*p) {
+        const char *q = p;
+        int cp = utf8_next(&p);
+        int adv = (cp < 128) ? 8 : (cjk_glyph_index((unsigned)cp) >= 0 ? 16 : 8);
+        if (used + adv > maxpx) break;
+        char tmp[8];
+        int n = (int)(p - q);
+        if (n > 7) n = 7;
+        memcpy(tmp, q, (size_t)n);
+        tmp[n] = 0;
+        text_draw(dst, dw, dh, x + used, y, color, tmp);
+        used += adv;
+    }
 }
 
 /* ---------------- background (deep space + aurora ribbon) ---------------- */
@@ -953,7 +1020,7 @@ static int folder_click(int x, int y) {
 
 /* phone navigation actions */
 static void nav_back(void) {
-    if (locked) { locked = 0; return; }
+    if (locked) { if (!g_lock_pw[0]) locked = 0; return; }
     if (osk_open) { osk_open = 0; return; }
     if (recents_open) { recents_open = 0; return; }
     if (folder_open >= 0) { folder_open = -1; return; }
@@ -1090,7 +1157,23 @@ static void take_screenshot(void) {
 }
 
 static void key_press(int ch) {
-    if (locked) { if (ch == AGP_KEY_ENTER || ch == ' ' || ch == AGP_KEY_ESC) locked = 0; return; }
+    if (locked) {
+        if (g_lock_pw[0]) {
+            if (ch == AGP_KEY_ENTER) {
+                char hx[65];
+                sha256_hex(pwbuf, strlen(pwbuf), hx);
+                if (strcmp(hx, g_lock_pw) == 0) { locked = 0; pwbuf[0] = 0; }
+                else { pwbuf[0] = 0; notify("Wrong password"); }
+            } else if (ch == AGP_KEY_BACKSPACE) {
+                size_t l = strlen(pwbuf);
+                if (l > 0) pwbuf[l - 1] = 0;
+            } else if (ch >= 32 && ch < 127) {
+                size_t l = strlen(pwbuf);
+                if (l < sizeof(pwbuf) - 2) { pwbuf[l] = (char)ch; pwbuf[l + 1] = 0; }
+            }
+        } else if (ch == AGP_KEY_ENTER || ch == ' ' || ch == AGP_KEY_ESC) locked = 0;
+        return;
+    }
     if (ch == 1010) { take_screenshot(); return; }
     if (ch == 1011) { rec_toggle(); return; }
     if (launcher_open && folder_open >= 0 && renaming) {
@@ -1168,7 +1251,7 @@ static void mouse_event(int type, int button) {
         return;
     }
     if (type == 1) { /* down */
-        if (locked) { locked = 0; return; }
+        if (locked) { if (!g_lock_pw[0]) locked = 0; return; }
         if (mobile && osk_open && osk_click(mx, my)) return;
         if (pp_open) { perm_prompt_click(mx, my); return; }
         if (menu_open) { menu_click(mx, my); return; }
@@ -1966,8 +2049,17 @@ static void draw_lock(unsigned int *s) {
     fill_rect(s, SW, SH, lx + 19, ly, 4, 16, C_TEXT);
     fill_rect(s, SW, SH, lx + 5, ly, 18, 4, C_TEXT);
     fill_rect(s, SW, SH, lx + 12, ly + 22, 4, 8, 0x070b18);
-    const char *hint = "Tap or press Enter to unlock";
-    text_draw(s, SW, SH, (SW - text_w(hint)) / 2, SH - 64, C_MUTED, hint);
+    if (g_lock_pw[0]) {
+        size_t pl = strlen(pwbuf);
+        if (pl > 16) pl = 16;
+        int bx = SW / 2 - (int)(pl * 14) / 2;
+        for (size_t i = 0; i < pl; i++) fill_rect(s, SW, SH, bx + (int)i * 14, ly + 48, 8, 8, C_CYAN);
+        const char *hint = "Enter password to unlock";
+        text_draw(s, SW, SH, (SW - text_w(hint)) / 2, SH - 64, C_MUTED, hint);
+    } else {
+        const char *hint = "Tap or press Enter to unlock";
+        text_draw(s, SW, SH, (SW - text_w(hint)) / 2, SH - 64, C_MUTED, hint);
+    }
 }
 static const char *osk_abc[4][11] = {
     { "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", NULL },
@@ -2421,6 +2513,7 @@ static void load_desktop_conf(void) {
         else if (strcmp(k, "nav") == 0) snprintf(g_nav, sizeof(g_nav), "%.9s", v);
         else if (strcmp(k, "dnd") == 0) g_dnd = atoi(v) ? 1 : 0;
         else if (strcmp(k, "lock") == 0) g_lock_enabled = atoi(v) ? 1 : 0;
+        else if (strcmp(k, "lock_pw") == 0) snprintf(g_lock_pw, sizeof(g_lock_pw), "%.79s", v);
     }
     fclose(f);
 }
