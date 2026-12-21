@@ -1,6 +1,26 @@
 # Aether Linux 路线图与发布记录
 
-> 当前版本：**2.6.0 "Nebula"**。本文件按时间顺序记录每个版本**已完成**的内容与明确**不做 / 跳过**的事项。
+> 当前版本：**2.6.1 "Nebula"**。本文件按时间顺序记录每个版本**已完成**的内容与明确**不做 / 跳过**的事项。
+
+## 2.6.1 "Nebula" — 安全审计修复（S1–S6 · H1–H4 · M3/M7/M8/M9）
+
+外部安全审计发现的权限/信任边界问题已修复：
+
+- [x] **S1 aetherd 控制面**：`/run/aetherd.sock` 改 **0600 root:root**、`/run` 0755；`/dev/fb0`、`/dev/dri/card*`、`/dev/input/event*`、`/dev/console`、`/dev/tty0/1` 默认 **0600 root**（`aurora-login` 在 setuid 前 chown 给登录用户）；`handle_client()` 用 **`SO_PEERCRED`** 校验对端 uid：`start/stop/runlevel/unlock-bootloader/relock-bootloader/soft-reboot` 仅 uid 0；`reboot/poweroff/perm-set/apphome` 仅 uid 0 或 2000–9999（已登录桌面用户）；沙箱应用（10000+）只能读 `status/ping/list/bl-status`
+- [x] **S2 浏览器抓取**：`fetch_url` 改为 fork + **execvp 传 argv**（不再经过 shell，消除 URL 单引号命令注入）；移除 curl `-k` 与 wget `--no-check-certificate`（证书校验失败直接报错）
+- [x] **S3 字节码 exec_cmd**：`NAT_EXEC_CMD`（native 29）**永久禁用**，解释器返回 -1 并记录日志，不再调用 `system()`
+- [x] **S4 A/B 更新**：`aet ab apply <tar>` 要求 `<tar>.sig` 的 **RSA-2048** 签名（默认拒绝未签名）；解包前 `tar -tf` 逐条检查，拒绝绝对路径与 `..` 穿越；准备/解包/覆盖/清理改为内部实现 + execvp（无 shell，manifest 不再用 `printf` 拼接）
+- [x] **S5 权限库与卸载**：`permissions.db` 只能由 aetherd（root）写入——新 socket 命令 **`perm-set <pkg> <perm> <0|1>`**（桌面用户允许、沙箱应用拒绝）；每条授权绑定**包指纹**（`/var/lib/aet/pkgfp.db`，`aet install` 写入），换包即失效；`aet remove` 连带清理 `/home/aether/.apps/<pkg>`、`uids.db`、`permissions.db`、`pkgfp.db`；Root Manager 的 grant/revoke 也改走 `perm-set`
+- [x] **S6 非法包名**：`launch_raw()` 遇到非法包 id **拒绝启动**（不再回退 uid 0 / `/home/aether`）；`aet install` 同样拒绝非法包名、绝对路径与 `..` 成员
+- [x] **H1 输入/显示设备**：全部从 0666 收窄为 0600 且只授予登录用户（见 S1）
+- [x] **H2 包验签与 hook**：`aet install` 默认要求有效的 RSA-2048 包签名（`<pkg>.sig`，仅开发开关 `AETHER_ALLOW_UNSIGNED=1` 可绕过并打印警告）；post-install hook 改用 **mkstemp 随机路径**（root-only 目录、执行后立即删除）；`aet install <url>` 同时下载 `.sig`
+- [x] **H3 仓库私钥轮换**：删除仓库内的 `tools/repo_private.pem` 并生成新 RSA-2048 密钥对（**私钥不入库**，由维护者保管 / GitHub Secret `AETHER_REPO_PRIVATE_PEM`）；`DEFAULT_RSA_N`、`rootfs/etc/aether/repo.pub`、`tools/repo_public.pem` 同步为新公钥；`tools/sign_repo.py` 去掉仓库内默认私钥路径；CI（build.yml / arm64.yml）增加「有 secret 时给 out/repo 包签名」步骤
+- [x] **H4 删除 HMAC 分支**：`aet` 的 `repo_key`/`hmac_sha256_hex`/64-hex 验签路径删除，仅保留 RSA-2048 验签；`aet sign` 改为提示使用 `tools/sign_repo.py`；`mkrootfs.sh` 不再生成 `repo.key`
+- [x] **M7 内核升级**：6.6.63 → **6.6.140**（含 GhostLock 修复；x86_64/arm64 内核配置/缓存键/workflow/文档同步）
+- [x] **M8 abcc**：所有 `strcpy` 改为带长度上界的 `snprintf`
+- [x] **M3 / M9 / 低危**：`/home/aether/.apps` 改 0711（可穿越不可枚举）；应用日志 0600；`uids.db` 写入加 `flock`；`/dev/console` 0600；`aet` 内已无 `system()` 调用
+- [x] **回归测试**：`tools/test_security.sh`（静态断言 + aet 验签/拒装/指纹/卸载行为测试），已接入 build.yml 与 arm64.yml
+- **如实保留的限制**：`/system` 只读挂载下运行时 SELinux xattr 打标会失败（需构建期 setfiles）；SELinux 仍默认 permissive、Bootloader 锁校验仍在用户态（FNV 校验和）；桌面身份（root / 2000）未完全统一到 aetherd；内置 Bootloader 应用以桌面用户运行时解锁命令会被拒绝（提示改用 root shell 的 `aetherctl unlock-bootloader`）；Wi-Fi 固件与 SoC 专用驱动取决于目标机型；`aetherd` 未启用 seccomp/能力收窄
 
 ## 2.6.0 "Nebula" — SELinux 文件标签 · JS 对象/数组 + 最小 DOM · flex/grid · JPEG · Wi-Fi 驱动
 

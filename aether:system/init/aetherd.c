@@ -373,16 +373,19 @@ static void bl_init(void) {
     logmsg("bootloader: %s", strcmp(state, "unlocked") == 0 ? "UNLOCKED" : "LOCKED");
 }
 static void grant_display_access(void) {
-    /* the desktop runs as the logged-in user (2000+): let it reach display + input devices */
-    chmod("/dev/fb0", 0666);
-    chmod("/dev/dri/card0", 0666);
-    chmod("/dev/dri/card1", 0666);
-    chmod("/dev/console", 0666);
-    chmod("/dev/tty0", 0666);
-    chmod("/dev/tty1", 0666);
-    chmod("/run", 0777);
-    chmod("/tmp", 0777);
+    /* Security: display and input devices are NOT world-readable/writable any more.
+     * They start root-only (0600); aurora-login hands fb0 / dri / input events to the
+     * logged-in desktop user (chown uid, 0600) right before dropping privileges, so
+     * sandboxed apps (uid 10000+) cannot read the keyboard or scrape the screen. */
+    static const char *rdevs[] = { "/dev/fb0", "/dev/dri/card0", "/dev/dri/card1",
+                                   "/dev/console", "/dev/tty0", "/dev/tty1", NULL };
+    for (int i = 0; rdevs[i]; i++) {
+        chown(rdevs[i], 0, 0);
+        chmod(rdevs[i], 0600);
+    }
+    chmod("/run", 0755);
     chown("/run", 0, 0);
+    chmod("/tmp", 01777);
     DIR *d = opendir("/dev/input");
     if (d) {
         struct dirent *de;
@@ -390,7 +393,8 @@ static void grant_display_access(void) {
             if (strncmp(de->d_name, "event", 5) != 0) continue;
             char p[160];
             snprintf(p, sizeof(p), "/dev/input/%s", de->d_name);
-            chmod(p, 0666);
+            chown(p, 0, 0);
+            chmod(p, 0600);
         }
         closedir(d);
     }
@@ -414,8 +418,9 @@ static void setup_home_perms(void) {
     }
     mkdir_p("/home/aether", 0755);
     chown("/home/aether", 2000, 2000);
-    mkdir_p("/home/aether/.apps", 0755);
+    mkdir_p("/home/aether/.apps", 0711);
     chown("/home/aether/.apps", 2000, 2000);
+    chmod("/home/aether/.apps", 0711); /* audit M3: no directory listing by other uids */
 }
 
 /* ---------------- modules (/data/aether_modules/<id>/) ----------------
@@ -594,7 +599,7 @@ static void write_motd(void) {
     int desktop = (strcmp(g_runlevel, "desktop") == 0);
     char buf[640];
     snprintf(buf, sizeof(buf),
-        "\n  AETHER LINUX 2.6.0 \"Nebula\"\n  ----------------------------\n"
+        "\n  AETHER LINUX 2.6.1 \"Nebula\"\n  ----------------------------\n"
         "  %s\n"
         "  aetherctl status      init control\n"
         "  aet list              installed packages\n"
@@ -701,6 +706,87 @@ static void soft_reboot(void) {
     start_runlevel();
 }
 
+/* ---------------- peer authentication (SO_PEERCRED) ----------------
+ * The control socket is 0600 root-only, and every command is additionally
+ * gated on the peer's kernel-reported credentials:
+ *   uid 0          : full control (aetherctl as root, root shell)
+ *   uid 2000-9999  : the logged-in desktop user -> reboot/poweroff, permission
+ *                    requests for apps (perm-set), app home preparation
+ *   other (sandbox app uids 10000+): read-only status/ping/list/bl-status
+ */
+static int peer_uid(int fd) {
+    struct ucred cr;
+    socklen_t cl = sizeof(cr);
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cr, &cl) != 0) return -1;
+    return (int)cr.uid;
+}
+static int peer_can_admin(int uid) { return uid == 0 || (uid >= 2000 && uid < 10000); }
+
+/* /var/lib/aet/permissions.db line format: pkg|perm|1|<fingerprint>
+ * Only aetherd (root) writes it; a grant is bound to the fingerprint of the
+ * installed package (pkgfp.db) so reinstalling a different package with the
+ * same id invalidates the old grant. */
+static void perm_db_set(const char *pkg, const char *perm, int on) {
+    char fp[80] = "";
+    FILE *ff = fopen("/var/lib/aet/pkgfp.db", "r");
+    if (ff) {
+        char line[256];
+        while (fgets(line, sizeof(line), ff)) {
+            char *b = strchr(line, '|');
+            if (!b) continue;
+            *b = 0;
+            if (strcmp(line, pkg) == 0) {
+                size_t l = strlen(b + 1);
+                while (l > 0 && (b[1 + l - 1] == '\n' || b[1 + l - 1] == '\r')) b[1 + (--l)] = 0;
+                snprintf(fp, sizeof(fp), "%.64s", b + 1);
+                break;
+            }
+        }
+        fclose(ff);
+    }
+    static char keep[8192];
+    size_t kl = 0;
+    keep[0] = 0;
+    FILE *f = fopen("/var/lib/aet/permissions.db", "r");
+    if (f) {
+        char line[256];
+        while (fgets(line, sizeof(line), f)) {
+            char cp[256];
+            snprintf(cp, sizeof(cp), "%s", line);
+            char *b1 = strchr(cp, '|');
+            if (!b1) continue;
+            *b1 = 0;
+            char *b2 = strchr(b1 + 1, '|');
+            if (!b2) continue;
+            *b2 = 0;
+            if (strcmp(cp, pkg) == 0 && strcmp(b1 + 1, perm) == 0) continue;
+            size_t l = strlen(line);
+            if (kl + l + 1 < sizeof(keep)) { memcpy(keep + kl, line, l); kl += l; }
+        }
+        fclose(f);
+    }
+    if (on && kl + strlen(pkg) + strlen(perm) + strlen(fp) + 16 < sizeof(keep))
+        kl += (size_t)snprintf(keep + kl, sizeof(keep) - kl, "%s|%s|1|%s\n", pkg, perm, fp);
+    keep[kl] = 0;
+    mkdir_p("/var/lib/aet", 0755);
+    int wf = open("/var/lib/aet/permissions.db", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (wf >= 0) { ssize_t r = write(wf, keep, kl); (void)r; close(wf); chmod("/var/lib/aet/permissions.db", 0644); }
+}
+static void apphome_prepare(const char *pkg, int uid) {
+    if (uid < 10000 || uid > 19999) return;
+    if (!pkg || !pkg[0] || strstr(pkg, "..")) return;
+    for (const char *q = pkg; *q; q++)
+        if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') || *q == '.' || *q == '_' || *q == '-')) return;
+    mkdir_p("/home/aether/.apps", 0711);
+    chown("/home/aether/.apps", 2000, 2000);
+    chmod("/home/aether/.apps", 0711); /* traverse-only: sandbox apps cannot list other app ids */
+    char dir[300];
+    snprintf(dir, sizeof(dir), "/home/aether/.apps/%s", pkg);
+    mkdir_p(dir, 0700);
+    chown(dir, uid, uid);
+    chmod(dir, 0700);
+}
+
 static void handle_client(int fd) {
     char buf[512];
     ssize_t n = read(fd, buf, sizeof(buf) - 1);
@@ -709,6 +795,8 @@ static void handle_client(int fd) {
     trim(buf);
     char out[4096];
     out[0] = 0;
+    int puid = peer_uid(fd);
+    if (puid < 0) { snprintf(out, sizeof(out), "error: cannot verify peer credentials\n"); goto reply; }
     if (strcmp(buf, "status") == 0 || strcmp(buf, "ping") == 0) {
         snprintf(out, sizeof(out),
                  "aetherd: running\npid: %d\nrunlevel: %s\nservices: %d\ndesktop_pid: %d\n",
@@ -720,6 +808,7 @@ static void handle_client(int fd) {
                                     svcs[i].name, svcs[i].pid > 0 ? "running" : "stopped", (int)svcs[i].pid, svcs[i].restarts);
         if (!off) snprintf(out, sizeof(out), "no services configured\n");
     } else if (strncmp(buf, "start ", 6) == 0) {
+        if (puid != 0) { snprintf(out, sizeof(out), "error: permission denied (root required)\n"); goto reply; }
         const char *nm = buf + 6;
         int found = 0;
         for (int i = 0; i < nsvc; i++) if (strcmp(svcs[i].name, nm) == 0) {
@@ -729,6 +818,7 @@ static void handle_client(int fd) {
         }
         if (!found) snprintf(out, sizeof(out), "error: no such service '%s'\n", nm);
     } else if (strncmp(buf, "stop ", 5) == 0) {
+        if (puid != 0) { snprintf(out, sizeof(out), "error: permission denied (root required)\n"); goto reply; }
         const char *nm = buf + 5;
         int found = 0;
         for (int i = 0; i < nsvc; i++) if (strcmp(svcs[i].name, nm) == 0) {
@@ -738,22 +828,27 @@ static void handle_client(int fd) {
         }
         if (!found) snprintf(out, sizeof(out), "error: no such service '%s'\n", nm);
     } else if (strcmp(buf, "soft-reboot") == 0) {
+        if (puid != 0) { snprintf(out, sizeof(out), "error: permission denied (root required)\n"); goto reply; }
         soft_reboot();
         snprintf(out, sizeof(out), "ok soft-reboot\n");
     } else if (strcmp(buf, "bl-status") == 0) {
         snprintf(out, sizeof(out), "%s\n", g_bl_state);
     } else if (strcmp(buf, "unlock-bootloader") == 0) {
+        if (puid != 0) { snprintf(out, sizeof(out), "error: permission denied (root required)\n"); goto reply; }
         bl_write("unlocked");
         logmsg("bootloader: officially unlocked by user (data preserved)");
         snprintf(out, sizeof(out), "ok bootloader=unlocked (data preserved)\n");
     } else if (strcmp(buf, "relock-bootloader") == 0) {
+        if (puid != 0) { snprintf(out, sizeof(out), "error: permission denied (root required)\n"); goto reply; }
         bl_write("locked");
         logmsg("bootloader: re-locked by user");
         snprintf(out, sizeof(out), "ok bootloader=locked\n");
     } else if (strncmp(buf, "runlevel ", 9) == 0) {
+        if (puid != 0) { snprintf(out, sizeof(out), "error: permission denied (root required)\n"); goto reply; }
         set_runlevel(buf + 9);
         snprintf(out, sizeof(out), "ok runlevel=%s\n", g_runlevel);
     } else if (strcmp(buf, "reboot") == 0) {
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
         snprintf(out, sizeof(out), "rebooting...\n");
         ssize_t r = write(fd, out, strlen(out)); (void)r;
         sync(); close(fd);
@@ -761,15 +856,42 @@ static void handle_client(int fd) {
         reboot(RB_AUTOBOOT);
         exit(0);
     } else if (strcmp(buf, "poweroff") == 0) {
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
         snprintf(out, sizeof(out), "powering off...\n");
         ssize_t r = write(fd, out, strlen(out)); (void)r;
         sync(); close(fd);
         logmsg("aetherd: poweroff requested");
         reboot(RB_POWER_OFF);
         exit(0);
+    } else if (strncmp(buf, "perm-set ", 9) == 0) {
+        /* perm-set <pkg> <perm> <1|0> -- desktop user only; sandboxed apps cannot change permissions */
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
+        char pkg[128] = "", perm[32] = "", val[8] = "";
+        if (sscanf(buf + 9, "%127s %31s %7s", pkg, perm, val) >= 2) {
+            int bad = 0;
+            for (const char *q = pkg; *q; q++)
+                if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') || *q == '.' || *q == '_' || *q == '-')) bad = 1;
+            for (const char *q = perm; *q; q++) if (!((*q >= 'a' && *q <= 'z') || *q == '_')) bad = 1;
+            if (bad) snprintf(out, sizeof(out), "error: invalid package/permission name\n");
+            else {
+                int on = atoi(val) != 0;
+                perm_db_set(pkg, perm, on);
+                logmsg("aetherd: perm-set %s %s=%d by uid %d", pkg, perm, on, puid);
+                snprintf(out, sizeof(out), "ok %s %s=%d\n", pkg, perm, on);
+            }
+        } else snprintf(out, sizeof(out), "usage: perm-set <pkg> <perm> <1|0>\n");
+    } else if (strncmp(buf, "apphome ", 8) == 0) {
+        /* apphome <pkg> <uid> -- creates /home/aether/.apps/<pkg> owned by the sandbox uid */
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
+        char pkg[128] = ""; int auid = 0;
+        if (sscanf(buf + 8, "%127s %d", pkg, &auid) == 2) {
+            apphome_prepare(pkg, auid);
+            snprintf(out, sizeof(out), "ok apphome %s %d\n", pkg, auid);
+        } else snprintf(out, sizeof(out), "usage: apphome <pkg> <uid>\n");
     } else {
         snprintf(out, sizeof(out), "commands: status | list | start <svc> | stop <svc> | runlevel <x> | reboot | poweroff\n");
     }
+reply:
     if (out[0]) {
         ssize_t r = write(fd, out, strlen(out));
         (void)r;
@@ -789,7 +911,8 @@ static void setup_socket(void) {
         logmsg("aetherd: bind failed: %s", strerror(errno));
         close(listen_fd); listen_fd = -1; return;
     }
-    chmod(AETHERD_SOCK, 0666);
+    chown(AETHERD_SOCK, 0, 0);
+    chmod(AETHERD_SOCK, 0600); /* root only; peers are checked with SO_PEERCRED */
     listen(listen_fd, 8);
 }
 
@@ -910,7 +1033,7 @@ static void ab_mark_ok(void) {
 }
 int main(int argc, char **argv) {
     if (argc > 1 && (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0)) {
-        printf("aetherd 2.6.0 (Aether Linux init)\n");
+        printf("aetherd 2.6.1 (Aether Linux init)\n");
         return 0;
     }
     int is_pid1 = (getpid() == 1);
@@ -932,7 +1055,7 @@ int main(int argc, char **argv) {
             _exit(0);
         }
         waitpid(-1, NULL, 0);
-        logmsg("aetherd: Aether Linux 2.6.0 'Nebula' booting (kernel init)");
+        logmsg("aetherd: Aether Linux 2.6.1 'Nebula' booting (kernel init)");
     }
     if (is_pid1) { setup_persist(); selinux_init(); setup_system_ro(); setup_home_perms(); grant_display_access(); ab_init(); bl_init(); run_modules(); start_network(); }
 

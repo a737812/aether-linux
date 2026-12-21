@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests for v2.6.0 additions: GUI input/list controls (JIT + interpreter),
+# Tests for v2.6.1 additions: GUI input/list controls (JIT + interpreter),
 # browser CSS/image/JS engines, and hardware audio output.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

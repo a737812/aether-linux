@@ -112,7 +112,7 @@ AetherRT 是 Aether Linux 的类 ART 运行时：应用以字节码 `.abc` 分�
 | 28 | `gui_rect` | `(fd,x,y,w,h,color)` | 描边矩形（4px） |
 | 30 | `gui_button` | `(fd,x,y,w,h,label)` | 绘制标准控件按钮（深蓝底 + 青色高亮边 + 居中文字），自动裁剪到窗口内 |
 | 31 | `gui_click_hit` | `(x,y,w,h)` | 最近一次鼠标按下（`gui_poll` 返回 2）是否落在该矩形内；命中则消费这次点击并返回 1，可连续判断多个控件 |
-| 29 | `exec_cmd` | `(cmd) -> i64` | `system(cmd)` 返回状态（终端类应用用） |
+| 29 | `exec_cmd` | `(cmd) -> i64` | **已禁用（2.6.1 安全修复 S3）**：调用直接返回 -1 并记录日志，不执行任何命令 |
 | 32 | `request_permission` | `(name) -> i64` | 向桌面请求权限（AGP_PERM_REQ） |
 | 33 | `open_file` | `(path) -> i64` | 桌面 "open with" 选择器 |
 | 34 | `gui_input` | `(fd,x,y,w,h,text)` | 文本输入框（深色底 + 强调边 + 文字），自动裁剪 |

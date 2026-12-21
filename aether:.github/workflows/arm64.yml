@@ -26,10 +26,10 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
-  KVER: 6.6.63
+  KVER: 6.6.140
   BBVER: 1.36.1
   ZLIBVER: 1.3.1
-  AETHER_VERSION: 2.6.0
+  AETHER_VERSION: 2.6.1
 
 jobs:
   build:
@@ -49,7 +49,9 @@ jobs:
         run: bash tools/test_jit_arm64.sh
 
       - name: v2.5 feature tests (GUI controls, browser CSS/img/JS, audio, network scripts)
-        run: bash tools/test_new_features.sh
+        run: |
+          bash tools/test_new_features.sh
+          bash tools/test_security.sh
 
       - name: Install cross toolchain and build dependencies
         run: |
@@ -102,6 +104,23 @@ jobs:
       - name: Build example packages (.asp / .axp)
         run: bash scripts/build-arm64.sh packages
 
+      - name: Sign repository packages (RSA; needs AETHER_REPO_PRIVATE_PEM secret)
+        env:
+          AETHER_REPO_PRIVATE_PEM: ${{ secrets.AETHER_REPO_PRIVATE_PEM }}
+        run: |
+          if [ -z "${AETHER_REPO_PRIVATE_PEM:-}" ]; then
+            echo "::warning::AETHER_REPO_PRIVATE_PEM secret not set — arm64 repo packages stay unsigned"
+            exit 0
+          fi
+          KEY="$RUNNER_TEMP/aether-repo-key.pem"
+          umask 077
+          printf '%s\n' "$AETHER_REPO_PRIVATE_PEM" > "$KEY"
+          for f in out/arm64/repo/*.asp out/arm64/repo/*.axp; do
+            [ -f "$f" ] || continue
+            AETHER_REPO_PRIVATE="$KEY" python3 tools/sign_repo.py "$f"
+          done
+          rm -f "$KEY"
+
       - name: Assemble arm64 rootfs + initrd
         run: bash scripts/build-arm64.sh rootfs
 
@@ -144,7 +163,7 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --title "Aether Linux ${TAG}" \
-              --notes "Aether Linux 2.6.0 \"Nebula\" — arm64 (aarch64) build: Linux 6.6 LTS Image + initrd.cpio.gz, static busybox, aetherd/aet/avm/abcc/Aurora Desktop cross built for arm64 (incl. native ARM64 machine-code JIT), arm64 proot rootfs (aether-proot-arm64.tar.xz/.tar.zst), QEMU serial boot log. 2.6.0: SELinux file_contexts + labelling, browser JS objects/minimal DOM + CSS flex/grid text columns + baseline JPEG, Wi-Fi kernel config (cfg80211/mac80211, USB Wi-Fi drivers)." \
+              --notes "Aether Linux 2.6.1 \"Nebula\" — arm64 (aarch64) build: Linux 6.6.140 Image + initrd.cpio.gz, static busybox, aetherd/aet/avm/abcc/Aurora Desktop cross built for arm64 (incl. native ARM64 machine-code JIT), arm64 proot rootfs, QEMU serial boot log. 2.6.1 security audit fixes: SO_PEERCRED control socket, device perms, browser execvp, exec_cmd disabled, RSA-only signatures for packages/A-B, fingerprint-bound permissions, kernel 6.6.140." \
               || true
           fi
           shopt -s nullglob

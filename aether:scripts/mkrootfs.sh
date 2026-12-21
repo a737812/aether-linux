@@ -95,11 +95,8 @@ aether:2000:Aether
 hacker:2001:Hacker
 guest:2002:Guest
 DEOF
-if [ ! -f "$ROOTFS/etc/aether/repo.key" ]; then
-  echo "aether-repo-key-v1" > "$ROOTFS/etc/aether/repo.key"
-  chmod 0600 "$ROOTFS/etc/aether/repo.key"
-fi
-echo "Aether Linux 2.6.0" > "$ROOTFS/system/VERSION"
+# (repo.key / legacy HMAC signing was removed in 2.6.1 — repositories are RSA-signed only)
+echo "Aether Linux 2.6.1" > "$ROOTFS/system/VERSION"
 ( cd "$ROOTFS/system/bin" && sha256sum * > "$ROOTFS/system/manifest.sha256" )
 ln -sf /sbin/aetherd "$ROOTFS/sbin/init"
 
@@ -115,6 +112,8 @@ cp "$ROOT/system/common/agp.h" "$ROOTFS/usr/share/aether/common/agp.h"
 
 # offline repository
 cp "$OUT"/repo/*.asp "$OUT"/repo/*.axp "$OUT/repo/index.txt" "$ROOTFS/usr/share/aether/repo/"
+for f in "$OUT"/repo/*.sig; do [ -f "$f" ] && cp "$f" "$ROOTFS/usr/share/aether/repo/"; done
+[ -f "$OUT/repo/index.sig" ] && cp "$OUT/repo/index.sig" "$ROOTFS/usr/share/aether/repo/" || true
 
 # glibc runtime + link-time files (host and ISO use the same glibc)
 for d in "$ROOTFS/lib/x86_64-linux-gnu" "$ROOTFS/usr/lib/x86_64-linux-gnu"; do

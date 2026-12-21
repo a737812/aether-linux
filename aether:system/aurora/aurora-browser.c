@@ -376,26 +376,52 @@ static void resolve_href(const char *base, const char *href, char *out, size_t o
     if (slash && slash > out + 7) { slash[1] = 0; strncat(out, href, osz - strlen(out) - 1); }
 }
 
-/* ---------------- fetching ---------------- */
+/* ---------------- fetching ----------------
+ * Security: URLs come from the address bar and from untrusted page links, so we
+ * NEVER pass them through a shell (system()) -- argv is passed directly with
+ * execvp.  TLS certificate validation is never disabled (no curl -k, no
+ * wget --no-check-certificate): a failed fetch is reported as an error. */
 static int is_local(const char *u) { return strncmp(u, "file://", 7) == 0; }
+static int run_argv(char *const argv[]) {
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        int dn = open("/dev/null", O_RDWR);
+        if (dn >= 0) { dup2(dn, 1); dup2(dn, 2); if (dn > 2) close(dn); }
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    int st = 0;
+    if (waitpid(pid, &st, 0) < 0) return -1;
+    return (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : -1;
+}
 static int fetch_url(const char *url, char *dst, size_t dsz) {
     if (is_local(url)) {
         snprintf(dst, dsz, "%s", url + 7);
         return access(dst, R_OK) == 0 ? 0 : -1;
     }
-    char cmd[900];
     const char *tmp = "/tmp/aurora-browser.html";
-    snprintf(cmd, sizeof(cmd),
-        "curl -fsSL -k -s --connect-timeout 10 --max-time 20 -c /tmp/aurora-browser.cookies -b /tmp/aurora-browser.cookies -o %s '%s' 2>/dev/null "
-        "|| { if [ -f /etc/ssl/certs/ca-certificates.crt ]; then "
-        "wget -q -T 15 -t 1 --ca-certificate=/etc/ssl/certs/ca-certificates.crt -O %s '%s' 2>/dev/null "
-        "|| wget -q -T 15 -t 1 --no-check-certificate -O %s '%s' 2>/dev/null; "
-        "else wget -q -T 15 -t 1 --no-check-certificate -O %s '%s' 2>/dev/null; fi; }",
-        tmp, url, tmp, url, tmp, url, tmp, url);
-    int r = system(cmd);
-    if (r != 0) return -1;
+    char u2[220];
+    snprintf(u2, sizeof(u2), "%s", url ? url : "");
+    if (!u2[0] || strncmp(u2, "-", 1) == 0) return -1;
+    unlink(tmp);
+    char *cargv[] = { "curl", "-fsSL", "-s", "--connect-timeout", "10", "--max-time", "20",
+                      "-c", "/tmp/aurora-browser.cookies", "-b", "/tmp/aurora-browser.cookies",
+                      "-o", (char *)tmp, "--", u2, NULL };
+    int ok = (run_argv(cargv) == 0 && access(tmp, R_OK) == 0);
+    if (!ok) {
+        unlink(tmp);
+        char *wargv_ca[] = { "wget", "-q", "-T", "15", "-t", "1",
+                             "--ca-certificate=/etc/ssl/certs/ca-certificates.crt",
+                             "-O", (char *)tmp, u2, NULL };
+        char *wargv[] = { "wget", "-q", "-T", "15", "-t", "1", "-O", (char *)tmp, u2, NULL };
+        if (access("/etc/ssl/certs/ca-certificates.crt", R_OK) == 0) ok = (run_argv(wargv_ca) == 0);
+        else ok = (run_argv(wargv) == 0);
+        ok = ok && access(tmp, R_OK) == 0;
+    }
+    if (!ok) return -1;
     snprintf(dst, dsz, "%s", tmp);
-    return access(dst, R_OK) == 0 ? 0 : -1;
+    return 0;
 }
 
 /* ---------------- HTML -> lines ---------------- */

@@ -14,14 +14,14 @@
 
 | Desktop | Phone edition | Aether Store | Root Manager |
 |---|---|---|---|
-| ![desktop](https://github.com/a737812/aether-linux/releases/download/v2.6.0/desktop.png) | ![phone](https://github.com/a737812/aether-linux/releases/download/v2.6.0/mobile.png) | ![store](https://github.com/a737812/aether-linux/releases/download/v2.6.0/store-phone.png) | ![settings](https://github.com/a737812/aether-linux/releases/download/v2.6.0/settings-phone.png) |
+| ![desktop](https://github.com/a737812/aether-linux/releases/download/v2.6.1/desktop.png) | ![phone](https://github.com/a737812/aether-linux/releases/download/v2.6.1/mobile.png) | ![store](https://github.com/a737812/aether-linux/releases/download/v2.6.1/store-phone.png) | ![settings](https://github.com/a737812/aether-linux/releases/download/v2.6.1/settings-phone.png) |
 
 **60 秒体验**：
 
 ```bash
-qemu-system-x86_64 -m 512 -cdrom aether-linux-2.6.0-x86_64.iso
+qemu-system-x86_64 -m 512 -cdrom aether-linux-2.6.1-x86_64.iso
 # 带持久化盘（首次自动格式化 ext2）
-qemu-system-x86_64 -m 512 -cdrom aether-linux-2.6.0-x86_64.iso -drive file=aether.img,format=raw,if=virtio
+qemu-system-x86_64 -m 512 -cdrom aether-linux-2.6.1-x86_64.iso -drive file=aether.img,format=raw,if=virtio
 ```
 
 **为什么是 Aether**：没有预装广告 / 遥测 / 账号绑定 / 不可卸载应用；用户态每一层都是本仓库的 C 代码（约 1.5 万行）；
@@ -57,7 +57,7 @@ qemu-system-x86_64 -m 512 -cdrom aether-linux-2.6.0-x86_64.iso -drive file=aethe
 | Bootloader 锁 | 默认 **LOCKED**（`/etc/aether/bootloader.conf` 带校验码）；「Bootloader」应用官方解锁保留全部数据；状态文件被第三方篡改 → 重启判定违规并擦除 `/home`、`/var/lib/aet`、`/var/cache/aet` 后恢复 LOCKED；控制中心状态行显示 BL 状态 | 0.8.0 |
 | Root Manager | 预装 **Root Manager**（`aurora-root`）：① 列出第三方应用并逐个 **Grant / Revoke** root（写入 `/var/lib/aet/permissions.db` 的 `<pkg>|root|1`，被授予的应用启动时不再降 UID 并带 `AETHER_ROOTED=1`）；② 模块管理 `/data/aether_modules/<id>/`（`module.prop` / `post-fs-data.sh` / `service.sh`，`disabled` 文件禁用，一键 **Install sample module**）；③ **Soft reboot**（aetherd `soft-reboot`：重载 desktop + shell，不重启内核）/ **Reboot** / **Power off** | 0.9.0 |
 | 模块系统 | `/data/aether_modules/<id>/`：`module.prop`（id/name/version）、`post-fs-data.sh`（开机早期同步执行）、`service.sh`（后台常驻，日志 `/var/log/modules.log`）、`disabled` 停用标记；`aetherd` 启动时由 `run_modules()` 加载，镜像自带样本模块 `rootfs/usr/share/aether/modules/sample` | 0.9.0 |
-| 自研浏览器 | 预装 **Aether Browser**（`aurora-browser`）：自研 HTML/CSS/JS/图片引擎（不使用任何第三方浏览器内核）：CSS 标签/类规则与内联 `style`（颜色/背景/对齐/字重，flex/grid 文本列近似）、BMP/PPM/PNG/**JPEG** 内嵌图片解码（自带 inflate + baseline JPEG 解码，按彩色像素块渲染）、内置 JS 子集（对象/数组/成员方法/for..in/new+this/最小 DOM `getElementById`+`textContent`/`innerHTML`/`document.write`/`console.log`/`alert`/外链脚本）、表单输入、cookie jar、书签、后退/前进/刷新、`wget`/`curl` 抓取 | 2.6.0 |
+| 自研浏览器 | 预装 **Aether Browser**（`aurora-browser`）：自研 HTML/CSS/JS/图片引擎（不使用任何第三方浏览器内核）：CSS 标签/类规则与内联 `style`（颜色/背景/对齐/字重，flex/grid 文本列近似）、BMP/PPM/PNG/**JPEG** 内嵌图片解码（自带 inflate + baseline JPEG 解码，按彩色像素块渲染）、内置 JS 子集（对象/数组/成员方法/for..in/new+this/最小 DOM `getElementById`+`textContent`/`innerHTML`/`document.write`/`console.log`/`alert`/外链脚本）、表单输入、cookie jar、书签、后退/前进/刷新、`wget`/`curl` 抓取 | 2.6.1 |
 | 桌面文件夹 | 启动器里拖动一个应用磁贴到另一个应用上（或已有文件夹上）→ 合并为文件夹；文件夹磁贴显示 2×2 迷你图标，点击/长按打开文件夹面板（点应用直接启动，**Ungroup** 解散），布局存 `/var/lib/aet/folders.db`，最多 8 个文件夹 | 1.0.0 |
 | 浏览器书签 | Aether Browser 起始页：`b` 收藏当前页（`/var/lib/aet/browser_bookmarks.db`，最多 24 条）、`h` 回起始页，书签以可点击链接列出 | 1.0.0 |
 | 屏幕键盘（手机版） | 状态栏键盘图标开关屏幕键盘：QWERTY / `?123` 符号层、Shift、Delete、Space、Enter、Hide，按键直接发送给当前前台应用（浏览器地址栏、终端、设置等） | 1.1.0 |
@@ -65,7 +65,7 @@ qemu-system-x86_64 -m 512 -cdrom aether-linux-2.6.0-x86_64.iso -drive file=aethe
 | 显示后端 | **DRM/KMS** 直接 modeset `/dev/dri/card0`（dumb buffer + SETCRTC + DIRTYFB，无 libdrm 依赖）；fbdev 作为回退（`AURORA_FBDEV=1` 强制 fbdev） | 2.0.0 |
 | 全盘持久化 | aetherd 用 **overlayfs** 覆盖 `/etc /usr /opt /root /home /var`（lower=`/data/ovl/lower`、upper=`/data/ovl/upper`），改动全盘保留，`/system` 仍只读；overlay 不可用时自动回退目录绑定 | 2.0.0 |
 | 多用户登录 | 预装 `aurora-login`（`/etc/aether/users.conf`：`name:uid:fullname`，默认 aether/hacker/guest），选用户后以其 UID 与 HOME 启动桌面，8 秒倒计时自动登录（`aether.login=0` 关闭） | 2.0.0 |
-| 仓库签名 | `aet sign <file>` 生成 `.sig`（HMAC-SHA256，密钥 `/etc/aether/repo.key`）；`aet update` 校验 `index.sig`，不匹配拒绝更新 | 2.0.0 |
+| 仓库签名 | 仅 RSA-2048 PKCS#1 v1.5 / SHA-256 验签（HMAC 已移除）；维护者用 `python3 tools/sign_repo.py <file> <private.pem>` 签名，私钥不入库（CI secret `AETHER_REPO_PRIVATE_PEM`）；`aet update` 校验 `index.sig`、`aet install` 强制 `<pkg>.sig`、`aet ab` 强制 `<tar>.sig` | 2.6.1 |
 | 录屏 | `F11` 开始/停止录屏，帧写入 `~/Videos/aether-rec-<ts>/`（PPM，4fps，最多 600 帧） | 2.0.0 |
 | 音量 / 网络 | 设置 → Display 增加音量 0–15；设置 → **Network** 页显示接口/链路/网关并可一键 Renew DHCP | 2.0.0 |
 | 文件夹增强 | 文件夹面板 **Rename**（用屏幕/实体键盘输入）、文件夹内长按应用移出文件夹 | 2.0.0 |
@@ -87,12 +87,13 @@ qemu-system-x86_64 -m 512 -cdrom aether-linux-2.6.0-x86_64.iso -drive file=aethe
 | WASM 转译 | `tools/wasm2a.py` 扩展：真正按字节寻址的线性内存（1–4 页，8/16/32/64 位 load/store，含符号/零扩展）、data 段初始化、i32/i64 全局变量、i32/i64 算术/位运算/移位/循环移位/clz/ctz/popcnt/有符号与无符号比较与除余、select、block/loop/if-else/br/br_if（结构化标志位翻译，支持多级跳转）、`memory.size/grow`；新增测试 `mem_ops/globals_ops/if_else.wasm`（`tools/tests/gen_wasm.py` 生成） | 2.5.0 |
 | SELinux 策略 | 内核已编入 SELinux LSM；rootfs 内置可加载最小策略 `rootfs/etc/selinux/policy`（60 KB 二进制，版本 31；可读源码 `policy.conf`，按 Linux 6.6 `classmap.h` 生成 97 个 class 的权限表）；`aetherd` 启动时挂载 `selinuxfs` 并把策略写入 `/sys/fs/selinux/load`，默认 permissive，`selinux=enforcing` 强制、`selinux=0` 关闭；加载失败只记录日志不影响启动 | 2.5.0 |
 | VNC / proot 容器 | `AURORA_VNC=1 aurora-desktop` 直接提供 VNC/RFB 3.8（无需 fb0/DRM），键鼠回传；arm64 **proot rootfs** `aether-proot-arm64.tar.xz/.tar.zst`（入口 `/usr/bin/aether-proot`）；Termux 一键脚本 `scripts/termux/install-aether.sh` 生成 `aether` 命令；TUR 社区仓库包骨架 `termux/tur-package/aether-proot`；基于开源小小容器的 Aether 专版（`rootfs.tar.zst` 自动安装） | 2.5.0 |
+| 安全审计修复（2.6.1） | aetherd 控制套接字 0600 + `SO_PEERCRED` 鉴权（特权命令仅 root，桌面用户仅 reboot/perm-set/apphome，沙箱应用只读）；显示/输入设备 0600 由 aurora-login 交给登录用户；浏览器抓取改 execvp 且不再禁用证书校验；`NAT_EXEC_CMD` 禁用；包/仓库/A-B 强制 RSA 验签 + tar 路径穿越检查 + 随机 hook 路径；权限库仅 aetherd 可写且绑定包指纹，卸载清权；非法包名拒绝启动；内核 6.6.140；abcc 无 strcpy | 2.6.1 |
 | 应用商店 | Store 识别 `org.aether.*` 安装名（`hello` ↔ `org.aether.hello`），已安装显示 **Uninstall**，点一下即卸载 | 0.5.0 |
-| SELinux 文件标签 | `rootfs/etc/selinux/file_contexts`（30 条规则）+ `aetherd` 启动时 `selinux_label_files()` 用 `fsetxattr("security.selinux", "system_u:object_r:<type>:s0")` 给 aetherd / shell / 桌面 / 应用文件打标；策略新增 `relabelfrom/relabelto`、`associate`、跨域 `entrypoint` 等规则（仍默认 permissive；`/system` 只读挂载时运行时打标会记日志失败，需构建期打标） | 2.6.0 |
-| 浏览器：JS 对象/数组 + 最小 DOM | `aurora-js.h` 支持对象/数组字面量、成员/下标读写、复合赋值、`for..in`、`new`+`this`、三元/`typeof`、字符串与数组方法、`Math.*`；DOM 支持 `document.getElementById`/`querySelector('#id')` 的 `textContent`/`innerHTML` 读写并即时重绘文本 | 2.6.0 |
-| 浏览器：CSS flex/grid | `.class` 选择器；`display:flex`（row）/`display:grid`+`grid-template-columns:repeat(N,1fr)` 以等宽文本列并排近似（`flex-direction:column` 保持纵向） | 2.6.0 |
-| 浏览器：JPEG 解码 | `aurora-jpeg.h` baseline（SOF0，8-bit，灰度/YCbCr 4:4:4/4:2:2/4:2:0，DQT/DHT/DRI restart），浮点 IDCT + 定点 YCbCr→RGB；`tools/test_jpeg.sh` 逐像素对比 + ASan 模糊测试 | 2.6.0 |
-| Wi-Fi 内核驱动配置 | x86_64/arm64 内核启用 `CFG80211/MAC80211/WLAN` + `RTL8XXXU/MT7601U/ATH9K_HTC`（x86_64 另 `RTW88`，arm64 另 `BRCMFMAC` + USB 控制器）；固件与 SoC 专用 Wi-Fi 驱动仍取决于内核配置与目标机型 | 2.6.0 |
+| SELinux 文件标签 | `rootfs/etc/selinux/file_contexts`（30 条规则）+ `aetherd` 启动时 `selinux_label_files()` 用 `fsetxattr("security.selinux", "system_u:object_r:<type>:s0")` 给 aetherd / shell / 桌面 / 应用文件打标；策略新增 `relabelfrom/relabelto`、`associate`、跨域 `entrypoint` 等规则（仍默认 permissive；`/system` 只读挂载时运行时打标会记日志失败，需构建期打标） | 2.6.1 |
+| 浏览器：JS 对象/数组 + 最小 DOM | `aurora-js.h` 支持对象/数组字面量、成员/下标读写、复合赋值、`for..in`、`new`+`this`、三元/`typeof`、字符串与数组方法、`Math.*`；DOM 支持 `document.getElementById`/`querySelector('#id')` 的 `textContent`/`innerHTML` 读写并即时重绘文本 | 2.6.1 |
+| 浏览器：CSS flex/grid | `.class` 选择器；`display:flex`（row）/`display:grid`+`grid-template-columns:repeat(N,1fr)` 以等宽文本列并排近似（`flex-direction:column` 保持纵向） | 2.6.1 |
+| 浏览器：JPEG 解码 | `aurora-jpeg.h` baseline（SOF0，8-bit，灰度/YCbCr 4:4:4/4:2:2/4:2:0，DQT/DHT/DRI restart），浮点 IDCT + 定点 YCbCr→RGB；`tools/test_jpeg.sh` 逐像素对比 + ASan 模糊测试 | 2.6.1 |
+| Wi-Fi 内核驱动配置 | x86_64/arm64 内核启用 `CFG80211/MAC80211/WLAN` + `RTL8XXXU/MT7601U/ATH9K_HTC`（x86_64 另 `RTW88`，arm64 另 `BRCMFMAC` + USB 控制器）；固件与 SoC 专用 Wi-Fi 驱动仍取决于内核配置与目标机型 | 2.6.1 |
 | Android 应用 | `android/`（GitHub Actions 构建 APK） | 一个 APK 可启动 **Phone 手机版** 或 **Desktop 电脑版**界面，内置应用仓库（真实拉取索引 + sha256 校验 + 一键安装） |
 
 ## 两种包，一个容器
@@ -123,7 +124,7 @@ aet install fib     # 远程拉包（sha256 校验 → AOT → 安装）
 git push  # 或 Actions 页面手动 Run workflow
 
 # 本地运行构建出的镜像（桌面版）
-qemu-system-x86_64 -m 512 -cdrom aether-linux-2.6.0-x86_64.iso
+qemu-system-x86_64 -m 512 -cdrom aether-linux-2.6.1-x86_64.iso
 
 # 手机版（或在 GRUB 菜单选择 "Phone mode"）
 qemu-system-x86_64 -m 512 -kernel out/vmlinuz -initrd out/initrd.cpio.gz \
@@ -161,4 +162,4 @@ scripts/    构建脚本（内核、busybox、tcc、rootfs、ISO、arm64）与�
 4. **系统区只读，用户包隔离**：`/system` 只读，`aet` 只能写 `/opt/aet`、`/var`、`/home`（SELinux 暂不启用，理由见 `docs/ROADMAP.md`）。
 5. **一切可复现**：全部在 GitHub Actions 从源码构建，产出 ISO、arm64 镜像、Android APK 与示例包。
 
-版本：**2.6.0 "Nebula"** · 许可：Apache-2.0
+版本：**2.6.1 "Nebula"** · 许可：Apache-2.0

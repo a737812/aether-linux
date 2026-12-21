@@ -19,8 +19,9 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 
-#define VERSION "2.6.0"
+#define VERSION "2.6.1"
 
 static const char *g_root = "";
 static char g_rootbuf[512];
@@ -403,133 +404,118 @@ static int remote_urls(char urls[][200], int max) {
 
 /* default repository signing public key (RSA-2048 modulus, hex). A different key can be
  * installed in /etc/aether/repo.pub; signatures are hex in <file>.sig: 512 hex = RSA-2048, 64 hex = legacy HMAC. */
-static const char *DEFAULT_RSA_N = "d0af9fe2ccb7d2bfd8cd380a3c40bdecd9ae849b741ce9e445c69db4d885c57985547eeaf03d9ea7f64f103a6c517c35b49198ec6cf59ad24b95fbfc22fd5ddbd2cb8138146cf8cc4ed3b93813a83e208dd0759e2953f0fc2c1a1a109374ba348f3d98912f0af3d9d6e217cd9d9cc9984949a29822b7e97071e85fe0919481b42749dfb02d888af1d9c6bca7be38d47b67382dabdbae6b7c0d01df68b555f47bf4ddbd517f9b1724ac758b4dbca453db9fbdfe2c37e778f87f0d39386958980f40009720180e6533e0e54f3babedf36e6b636c8877339df7a02d56c4dd777439d06a36f8afee90b9d7bfb35adad025ad9bc43aaa6334b9e051e216daf01e94c5";
+static const char *DEFAULT_RSA_N = "c356806153ab6aac502e04e41be4d2a44b3735120d72d08b076618eb9a813d7147de2f15cd061e5246e1138d891f6b505a4d08a9b5b37a2b4fd9fdc237ae4851933d576bd8c78df3f85adf57e75d33bc14ba0b76b85303ad739cb126af5158116d6fc72cc486d996c6b88d835546b55c68624af61df854aba4b7e0e9c47d1e73e1881bdbe4dfb867bf30d2c819775469426480ca73363386a19bdad9a7c4bd0f4c1bc8fbee28403fff438b693029d71ad7cc1ef7a1052fc0e403ae76e7c05f6388d5d5b708aff43a15ce8073019e6d41aa5591a0361929d6703cb5b389f3ee571a77944e0caca0439725f7cd814d379a33fefb740bbcf55a015222db1d3eaa43";
 
-/* ---- repository signature (HMAC-SHA256, key in /etc/aether/repo.key) ---- */
-static const char *repo_key(size_t *klen) {
-    static char key[128];
-    const char *e = getenv("AETHER_REPO_KEY");
-    if (e && *e) { *klen = strlen(e); return e; }
-    char path[600];
-    snprintf(path, sizeof(path), "%s", rp("/etc/aether/repo.key"));
-    FILE *f = fopen(path, "r");
-    if (f) {
-        size_t n = fread(key, 1, sizeof(key) - 1, f);
-        fclose(f);
-        while (n > 0 && (key[n - 1] == '\n' || key[n - 1] == '\r' || key[n - 1] == ' ')) n--;
-        key[n] = 0;
-        if (n > 0) { *klen = n; return key; }
+/* ---- signature verification: RSA-2048 PKCS#1 v1.5 / SHA-256 ONLY ----
+ * Security audit H4: the legacy symmetric HMAC path (/etc/aether/repo.key) was removed.
+ * A local key readable by the machine cannot authenticate anything to a local attacker.
+ * Signatures are 512 hex chars in <file>.sig; the public modulus is compiled in
+ * (DEFAULT_RSA_N) and can be overridden by /etc/aether/repo.pub (512 hex). */
+static int run_argv(char *const argv[]) {
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        int dn = open("/dev/null", O_RDWR);
+        if (dn >= 0) { dup2(dn, 1); dup2(dn, 2); if (dn > 2) close(dn); }
+        execvp(argv[0], argv);
+        _exit(127);
     }
-    strcpy(key, "aether-repo-key-v1");
-    *klen = strlen(key);
-    return key;
+    int st = 0;
+    if (waitpid(pid, &st, 0) < 0) return -1;
+    return (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : -1;
 }
-static void hmac_sha256_hex(const unsigned char *key, size_t klen, const unsigned char *msg, size_t mlen, char out[65]) {
-    unsigned char k0[64];
-    memset(k0, 0, 64);
-    if (klen > 64) {
-        char hx[65];
-        sha256_hex(key, klen, hx);
-        for (int i = 0; i < 32; i++) {
-            char b[3] = { hx[i * 2], hx[i * 2 + 1], 0 };
-            k0[i] = (unsigned char)strtoul(b, NULL, 16);
-        }
-    } else memcpy(k0, key, klen);
-    size_t tot = 64 + (mlen > 32 ? mlen : 32);
-    unsigned char *buf = (unsigned char *)malloc(tot);
-    if (!buf) { out[0] = 0; return; }
-    for (int i = 0; i < 64; i++) buf[i] = (unsigned char)(k0[i] ^ 0x36);
-    memcpy(buf + 64, msg, mlen);
-    char inner[65];
-    sha256_hex(buf, 64 + mlen, inner);
-    for (int i = 0; i < 64; i++) buf[i] = (unsigned char)(k0[i] ^ 0x5c);
-    for (int i = 0; i < 32; i++) {
-        char b[3] = { inner[i * 2], inner[i * 2 + 1], 0 };
-        buf[64 + i] = (unsigned char)strtoul(b, NULL, 16);
-    }
-    sha256_hex(buf, 96, out);
-    free(buf);
-}
-static int verify_repo_index(const char *index_path, const char *sig_path) {
-    size_t sz = 0;
-    unsigned char *data = read_file(index_path, &sz);
-    if (!data) return -1;
-    size_t sl = 0;
+/* Returns 1 = valid RSA signature, 0 = no .sig file, -1 = malformed/invalid. */
+static int rsa_verify_file_sha256(const char *data_path, const char *sig_path) {
+    size_t sz = 0, sl = 0;
     unsigned char *sigraw = read_file(sig_path, &sl);
-    if (!sigraw) { free(data); return 0; /* unsigned */ }
-    char expect[65];
-    expect[0] = 0;
-    size_t nl = 0;
-    while (nl < sl && nl < 64 && (sigraw[nl] == ' ' || sigraw[nl] == '\t')) nl++;
+    if (!sigraw) return 0;
+    char expect[520];
     size_t k = 0;
-    while (nl + k < sl && k < 64) {
-        char c = (char)sigraw[nl + k];
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) break;
-        expect[k] = c;
-        k++;
+    for (size_t i = 0; i < sl && k < 512; i++) {
+        char c = (char)sigraw[i];
+        if (c == '\n' || c == '\r' || c == ' ' || c == '\t') { if (k) break; else continue; }
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) { free(sigraw); return -1; }
+        expect[k++] = c;
     }
     expect[k] = 0;
     free(sigraw);
-    if (strlen(expect) == 512) {
-        /* asymmetric signature: RSA-2048 PKCS#1 v1.5 over SHA-256 */
-        char pubhex[520];
-        snprintf(pubhex, sizeof(pubhex), "%s", DEFAULT_RSA_N);
-        char ppath[600];
-        snprintf(ppath, sizeof(ppath), "%s", rp("/etc/aether/repo.pub"));
-        FILE *pf = fopen(ppath, "r");
-        if (pf) {
-            char pl[600];
-            if (fgets(pl, sizeof(pl), pf)) {
-                size_t l = strlen(pl);
-                while (l > 0 && (pl[l - 1] == '\n' || pl[l - 1] == '\r' || pl[l - 1] == ' ')) pl[--l] = 0;
-                if (l == 512) snprintf(pubhex, sizeof(pubhex), "%s", pl);
-            }
-            fclose(pf);
+    if (k != 512) return -1; /* legacy 64-hex HMAC signatures are rejected */
+    unsigned char *data = read_file(data_path, &sz);
+    if (!data) return -1;
+    char pubhex[520];
+    snprintf(pubhex, sizeof(pubhex), "%s", DEFAULT_RSA_N);
+    char ppath[600];
+    snprintf(ppath, sizeof(ppath), "%s", rp("/etc/aether/repo.pub"));
+    FILE *pf = fopen(ppath, "r");
+    if (pf) {
+        char pl[600];
+        if (fgets(pl, sizeof(pl), pf)) {
+            size_t l = strlen(pl);
+            while (l > 0 && (pl[l - 1] == '\n' || pl[l - 1] == '\r' || pl[l - 1] == ' ')) pl[--l] = 0;
+            if (l == 512) snprintf(pubhex, sizeof(pubhex), "%s", pl);
         }
-        unsigned char sig[256];
-        for (int i = 0; i < 256; i++) {
-            char b[3] = { expect[i * 2], expect[i * 2 + 1], 0 };
-            if (!((b[0] >= '0' && b[0] <= '9') || (b[0] >= 'a' && b[0] <= 'f'))) { free(data); return -1; }
-            sig[i] = (unsigned char)strtoul(b, NULL, 16);
-        }
-        char dhex[65];
-        sha256_hex(data, sz, dhex);
-        unsigned char dig[32];
-        for (int i = 0; i < 32; i++) {
-            char b[3] = { dhex[i * 2], dhex[i * 2 + 1], 0 };
-            dig[i] = (unsigned char)strtoul(b, NULL, 16);
-        }
-        free(data);
-        return rsa_verify_sha256(pubhex, "010001", sig, 256, dig) ? 1 : -1;
+        fclose(pf);
     }
-    size_t kl = 0;
-    const char *key = repo_key(&kl);
-    char got[65];
-    hmac_sha256_hex((const unsigned char *)key, kl, data, sz, got);
+    unsigned char sig[256];
+    for (int i = 0; i < 256; i++) {
+        char b[3] = { expect[i * 2], expect[i * 2 + 1], 0 };
+        sig[i] = (unsigned char)strtoul(b, NULL, 16);
+    }
+    char dhex[65];
+    sha256_hex(data, sz, dhex);
     free(data);
-    if (strlen(expect) != 64) return -1;
-    for (int i = 0; i < 64; i++) {
-        char a = expect[i], b = got[i];
-        if (a >= 'A' && a <= 'F') a = (char)(a - 'A' + 'a');
-        if (a != b) return -1;
+    unsigned char dig[32];
+    for (int i = 0; i < 32; i++) {
+        char b[3] = { dhex[i * 2], dhex[i * 2 + 1], 0 };
+        dig[i] = (unsigned char)strtoul(b, NULL, 16);
     }
+    return rsa_verify_sha256(pubhex, "010001", sig, 256, dig) ? 1 : -1;
+}
+static int verify_repo_index(const char *index_path, const char *sig_path) {
+    return rsa_verify_file_sha256(index_path, sig_path);
+}
+static int pkg_name_safe(const char *n) {
+    if (!n || !n[0] || strstr(n, "..") || strchr(n, '/') || strchr(n, '\\')) return 0;
+    for (const char *q = n; *q; q++)
+        if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') ||
+              *q == '.' || *q == '_' || *q == '-')) return 0;
     return 1;
 }
-static int cmd_sign(int argc, char **argv) {
-    if (argc < 3) { fprintf(stderr, "usage: aet sign <file>\n"); return 2; }
-    size_t sz = 0;
-    unsigned char *data = read_file(argv[2], &sz);
-    if (!data) { fprintf(stderr, "aet: cannot read %s\n", argv[2]); return 1; }
+/* remove every line whose first '|' field equals key from a text db */
+static void db_line_remove(const char *path, const char *key) {
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    static char keep[16384];
     size_t kl = 0;
-    const char *key = repo_key(&kl);
-    char hex[65];
-    hmac_sha256_hex((const unsigned char *)key, kl, data, sz, hex);
-    free(data);
-    char outp[600];
-    snprintf(outp, sizeof(outp), "%s.sig", argv[2]);
-    if (write_file(outp, hex, strlen(hex), 0644) != 0) { fprintf(stderr, "aet: cannot write %s\n", outp); return 1; }
-    printf("signed %s -> %s (hmac-sha256 %s)\n", argv[2], outp, hex);
-    return 0;
+    char line[512];
+    while (fgets(line, sizeof(line), f)) {
+        char cp[512];
+        snprintf(cp, sizeof(cp), "%s", line);
+        char *b = strchr(cp, '|');
+        if (b) *b = 0;
+        if (strcmp(cp, key) == 0) continue;
+        size_t l = strlen(line);
+        if (kl + l + 1 < sizeof(keep)) { memcpy(keep + kl, line, l); kl += l; }
+    }
+    fclose(f);
+    keep[kl] = 0;
+    f = fopen(path, "w");
+    if (f) { fwrite(keep, 1, kl, f); fclose(f); }
+}
+/* /var/lib/aet/pkgfp.db: <pkg>|<sha256 of the installed package file> */
+static void pkgfp_set(const char *pkg, const char *fp) {
+    char path[600];
+    snprintf(path, sizeof(path), "%s/var/lib/aet/pkgfp.db", root());
+    mkdir_p(rp("/var/lib/aet"));
+    db_line_remove(path, pkg);
+    FILE *f = fopen(path, "a");
+    if (f) { fprintf(f, "%s|%s\n", pkg, fp); fclose(f); }
+}
+static int cmd_sign(int argc, char **argv) {
+    (void)argc; (void)argv;
+    fprintf(stderr, "aet: 'aet sign' (local HMAC) was removed for security.\n"
+                    "     Sign files on the maintainer machine with: python3 tools/sign_repo.py <file> <private.pem>\n");
+    return 1;
 }
 
 static int cmd_update(void) {
@@ -685,6 +671,14 @@ static int install_named(const char *name, int depth) {
         }
         printf("aet: sha256 verified (%s)\n", base);
     }
+    /* download the detached RSA signature alongside the package (required by install_file) */
+    {
+        char sigurl[1300], dlsig[720];
+        snprintf(sigurl, sizeof(sigurl), "%s.sig", fpath);
+        snprintf(dlsig, sizeof(dlsig), "%s.sig", dl);
+        unlink(dlsig);
+        http_get(sigurl, dlsig);
+    }
     return install_file(dl, depth);
 }
 
@@ -751,6 +745,30 @@ static void try_aot(const char *id, const char *abcpath, const char *oatpath) {
 }
 
 static int install_file(const char *path, int depth) {
+    /* Security: every package must carry a valid RSA-2048 signature (<path>.sig).
+     * The only bypass is the explicit developer switch AETHER_ALLOW_UNSIGNED=1. */
+    {
+        char sigp[1400];
+        snprintf(sigp, sizeof(sigp), "%s.sig", path);
+        int vr = rsa_verify_file_sha256(path, sigp);
+        if (vr != 1) {
+            const char *allow = getenv("AETHER_ALLOW_UNSIGNED");
+            if (allow && strcmp(allow, "1") == 0) {
+                fprintf(stderr, "aet: WARNING: %s package %s (AETHER_ALLOW_UNSIGNED=1)\n",
+                        vr == 0 ? "unsigned" : "BAD SIGNATURE on", path);
+            } else {
+                fprintf(stderr, "aet: SIGNATURE %s for %s — refusing to install "
+                                "(sign with tools/sign_repo.py)\n", vr == 0 ? "missing" : "INVALID", path);
+                return 1;
+            }
+        }
+    }
+    char pkgfp[80] = "";
+    {
+        size_t fsz = 0;
+        unsigned char *fdata = read_file(path, &fsz);
+        if (fdata) { sha256_hex(fdata, fsz, pkgfp); free(fdata); }
+    }
     EntryList l;
     if (read_pkg(path, &l) != 0) { fprintf(stderr, "aet: cannot read package %s\n", path); return 1; }
     char type[32] = "", name[128] = "", version[64] = "", desc[256] = "";
@@ -764,6 +782,7 @@ static int install_file(const char *path, int depth) {
     meta_get(&l, "version", version, sizeof(version));
     meta_get(&l, "description", desc, sizeof(desc));
     if (!name[0]) { fprintf(stderr, "aet: package has no name/id\n"); list_free(&l); return 1; }
+    if (!pkg_name_safe(name)) { fprintf(stderr, "aet: unsafe package name/id '%s' — refusing\n", name); list_free(&l); return 1; }
 
     DbRec old;
     if (db_find(name, &old)) {
@@ -785,7 +804,7 @@ static int install_file(const char *path, int depth) {
             Entry *en = &l.e[i];
             if (strncmp(en->name, "files/", 6) != 0) continue;
             const char *rel = en->name + 6;
-            if (strstr(rel, "..")) { fprintf(stderr, "aet: unsafe path %s\n", en->name); continue; }
+            if (rel[0] == '/' || strstr(rel, "..")) { fprintf(stderr, "aet: unsafe path %s\n", en->name); continue; }
             char target[1200];
             snprintf(target, sizeof(target), "%s/%s", root(), rel);
             int mode = 0644;
@@ -796,17 +815,28 @@ static int install_file(const char *path, int depth) {
         }
         Entry *hook = find_entry(&l, "hooks/post-install");
         if (hook) {
-            char hp[300];
-            snprintf(hp, sizeof(hp), "/tmp/aet-hook-%d", (int)getpid());
-            write_file(hp, hook->data, hook->size, 0755);
-            run_hook(hp, root());
-            unlink(hp);
+            /* Security: unpredictable mkstemp path in a root-only dir (0700), removed
+             * immediately after execution; only runs for signature-verified packages. */
+            char hdir[600], hp[700];
+            snprintf(hdir, sizeof(hdir), "%s/var/lib/aet/hooks", root());
+            mkdir_p(hdir);
+            chmod(hdir, 0700);
+            snprintf(hp, sizeof(hp), "%s/hook-XXXXXX", hdir);
+            int hfd = mkstemp(hp);
+            if (hfd >= 0) {
+                ssize_t wr = write(hfd, hook->data, hook->size);
+                fchmod(hfd, 0700);
+                close(hfd);
+                if (wr == (ssize_t)hook->size) run_hook(hp, root());
+                unlink(hp);
+            } else fprintf(stderr, "aet: cannot create hook file\n");
         }
         char lpath[600];
         snprintf(lpath, sizeof(lpath), "%s/var/lib/aet/files/%s.list", root(), name);
         mkparent(lpath);
         write_file(lpath, flist, strlen(flist), 0644);
         db_add(name, version, "software", desc);
+        if (pkgfp[0]) pkgfp_set(name, pkgfp);
         printf("aet: installed software %s %s\n", name, version);
     } else {
         char appdir[600], oatpath[600];
@@ -816,7 +846,7 @@ static int install_file(const char *path, int depth) {
         meta_get(&l, "entry", entry, sizeof(entry));
         for (int i = 0; i < l.n; i++) {
             Entry *en = &l.e[i];
-            if (strstr(en->name, "..")) continue;
+            if (en->name[0] == '/' || strstr(en->name, "..")) continue;
             char target[1200];
             snprintf(target, sizeof(target), "%s/%s", appdir, en->name);
             int fm = 0644;
@@ -849,6 +879,7 @@ static int install_file(const char *path, int depth) {
         mkparent(lpath);
         write_file(lpath, flist, strlen(flist), 0644);
         db_add(name, version, "application", desc);
+        if (pkgfp[0]) pkgfp_set(name, pkgfp);
         printf("aet: installed application %s %s (%s)\n", name, version, mode[0] ? mode : "native");
     }
     free(flist);
@@ -899,6 +930,19 @@ static int cmd_remove(const char *name) {
         rm_rf(d);
     }
     db_remove(name);
+    /* Security (audit S5): purge everything tied to the package so a later package
+     * with the same id cannot inherit its private data or (root) permissions. */
+    {
+        char d[700];
+        snprintf(d, sizeof(d), "%s/home/aether/.apps/%s", root(), name);
+        rm_rf(d);
+        snprintf(d, sizeof(d), "%s/var/lib/aet/uids.db", root());
+        db_line_remove(d, name);
+        snprintf(d, sizeof(d), "%s/var/lib/aet/permissions.db", root());
+        db_line_remove(d, name);
+        snprintf(d, sizeof(d), "%s/var/lib/aet/pkgfp.db", root());
+        db_line_remove(d, name);
+    }
     printf("aet: removed %s\n", name);
     return 0;
 }
@@ -1031,7 +1075,7 @@ static int cmd_init(int argc, char **argv) {
     char buf[1024], id[160];
     snprintf(id, sizeof(id), "org.example.%s", name);
     snprintf(buf, sizeof(buf),
-             "type=application\nid=%s\nname=%s\nversion=2.6.0\ndescription=%s demo app\n"
+             "type=application\nid=%s\nname=%s\nversion=2.6.1\ndescription=%s demo app\n"
              "mode=bytecode\nentry=code/app.abc\ncategory=Utility\npermissions=gui\n",
              id, name, name);
     if (write_file(p, buf, strlen(buf), 0644) < 0) { fprintf(stderr, "aet: cannot write %s\n", p); return 1; }
@@ -1112,6 +1156,43 @@ static int ab_slot_exists(const char *slot) {
     ab_path(p, sizeof(p), rel);
     return access(p, R_OK | X_OK) == 0;
 }
+/* Returns 1 if `tar -tf src` lists only safe relative members (no leading '/', no '..'). */
+static int tar_entries_safe(const char *src) {
+    int pfd[2];
+    if (pipe(pfd) != 0) return 0;
+    pid_t pid = fork();
+    if (pid < 0) { close(pfd[0]); close(pfd[1]); return 0; }
+    if (pid == 0) {
+        close(pfd[0]);
+        dup2(pfd[1], 1);
+        close(pfd[1]);
+        int dn = open("/dev/null", O_RDWR);
+        if (dn >= 0) { dup2(dn, 2); if (dn > 2) close(dn); }
+        char *argv[] = { "tar", "-tf", (char *)src, NULL };
+        execvp("tar", argv);
+        _exit(127);
+    }
+    close(pfd[1]);
+    FILE *f = fdopen(pfd[0], "r");
+    if (!f) { close(pfd[0]); waitpid(pid, NULL, 0); return 0; }
+    char line[1024];
+    int ok = 1, n = 0;
+    while (fgets(line, sizeof(line), f)) {
+        size_t l = strlen(line);
+        while (l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = 0;
+        if (!l) continue;
+        n++;
+        if (line[0] == '/' || line[0] == '\\') { ok = 0; break; }
+        if (strcmp(line, "..") == 0 || strncmp(line, "../", 3) == 0 || strstr(line, "/../") ||
+            (l >= 3 && strcmp(line + l - 3, "/..") == 0)) { ok = 0; break; }
+    }
+    fclose(f);
+    int st = 0;
+    waitpid(pid, &st, 0);
+    if (!(WIFEXITED(st) && WEXITSTATUS(st) == 0) || n == 0) ok = 0;
+    return ok;
+}
+
 static int cmd_ab(int argc, char **argv) {
     if (argc < 3 || strcmp(argv[2], "status") == 0) {
         char active[8] = "", pending[8] = "", bc[16] = "", ok[8] = "";
@@ -1145,20 +1226,47 @@ static int cmd_ab(int argc, char **argv) {
         ab_get("active", active, sizeof(active));
         if (!active[0]) snprintf(active, sizeof(active), "a");
         const char *target = strcmp(active, "a") == 0 ? "b" : "a";
-        char rel[96], root[400], rmet[400], cmd[1400];
+        /* Security (audit S4): an A/B image must carry a valid RSA signature
+         * (<tar>.sig) and every archive member must stay inside the slot. */
+        {
+            char sigp[1400];
+            snprintf(sigp, sizeof(sigp), "%s.sig", src);
+            int vr = rsa_verify_file_sha256(src, sigp);
+            if (vr != 1) {
+                const char *allow = getenv("AETHER_ALLOW_UNSIGNED");
+                if (!(allow && strcmp(allow, "1") == 0)) {
+                    fprintf(stderr, "aet ab: SIGNATURE %s for %s — refusing to apply\n",
+                            vr == 0 ? "missing" : "INVALID", src);
+                    return 1;
+                }
+                fprintf(stderr, "aet ab: WARNING: %s image %s (AETHER_ALLOW_UNSIGNED=1)\n",
+                        vr == 0 ? "unsigned" : "BAD SIGNATURE on", src);
+            }
+        }
+        if (!tar_entries_safe(src)) {
+            fprintf(stderr, "aet ab: refusing %s: unsafe archive entries (absolute path or '..')\n", src);
+            return 1;
+        }
+        char rel[96], root[400], rmet[400];
         snprintf(rel, sizeof(rel), "slot_%s/root", target);
         ab_path(root, sizeof(root), rel);
         snprintf(rel, sizeof(rel), "slot_%s", target);
         ab_path(rmet, sizeof(rmet), rel);
-        snprintf(cmd, sizeof(cmd), "rm -rf '%s' && mkdir -p '%s'", root, root);
-        if (system(cmd) != 0) { fprintf(stderr, "aet ab: cannot prepare slot_%s\n", target); return 1; }
-        snprintf(cmd, sizeof(cmd), "tar -xf '%s' -C '%s' 2>/dev/null", src, root);
-        if (system(cmd) != 0) { fprintf(stderr, "aet ab: failed to extract %s\n", src); return 1; }
-        char man[96], mp[400], mc[1200];
+        rm_rf(root);
+        mkdir_p(root);
+        char *targv[] = { "tar", "-xf", (char *)src, "-C", root, NULL };
+        if (run_argv(targv) != 0) { fprintf(stderr, "aet ab: failed to extract %s\n", src); return 1; }
+        char man[96], mp[400], mbuf[900], ds[40];
         snprintf(man, sizeof(man), "slot_%s/manifest", target);
         ab_path(mp, sizeof(mp), man);
-        snprintf(mc, sizeof(mc), "sh -c \"printf 'staged=%s\\\\nsource=%s\\\\ndate=%%s\\\\n' \\$(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ) > '%s'\"", target, src, mp);
-        if (system(mc) != 0) ab_put(man, src);
+        {
+            time_t now = time(NULL);
+            struct tm tmv;
+            gmtime_r(&now, &tmv);
+            strftime(ds, sizeof(ds), "%Y-%m-%dT%H:%M:%SZ", &tmv);
+        }
+        snprintf(mbuf, sizeof(mbuf), "staged=%s\nsource=%s\ndate=%s\n", target, src, ds);
+        ab_put(man, mbuf);
         ab_put("pending", target);
         printf("aet ab: staged %s into slot_%s (pending) - reboot to switch\n", src, target);
         return 0;
@@ -1174,11 +1282,12 @@ static int cmd_ab(int argc, char **argv) {
             printf("aet ab: slot_%s queued for next boot (reboot to roll back)\n", other);
             return 0;
         }
-        char rel[96], root[400], cmd[600];
+        char rel[96], root[400], srcs[440];
         snprintf(rel, sizeof(rel), "slot_%s/root", other);
         ab_path(root, sizeof(root), rel);
-        snprintf(cmd, sizeof(cmd), "cp -a '%s/.' / 2>/dev/null", root);
-        if (system(cmd) != 0) { fprintf(stderr, "aet ab: overlay failed\n"); return 1; }
+        snprintf(srcs, sizeof(srcs), "%s/.", root);
+        char *cpargv[] = { "cp", "-a", srcs, "/", NULL };
+        if (run_argv(cpargv) != 0) { fprintf(stderr, "aet ab: overlay failed\n"); return 1; }
         ab_put("active", other);
         ab_put("pending", "");
         ab_put("ok", "1");
@@ -1198,7 +1307,7 @@ int main(int argc, char **argv) {
     }
     const char *cmd = argv[1];
     if (strcmp(cmd, "version") == 0 || strcmp(cmd, "--version") == 0) {
-        printf("aet %s (Aether Linux 2.6.0 Nebula)\n", VERSION);
+        printf("aet %s (Aether Linux 2.6.1 Nebula)\n", VERSION);
         return 0;
     }
     if (strcmp(cmd, "build") == 0) return cmd_build(argc, argv);
@@ -1209,10 +1318,18 @@ int main(int argc, char **argv) {
             const char *sl = strrchr(a, '/');
             char base[200], dl[700];
             snprintf(base, sizeof(base), "%s", sl ? sl + 1 : "package");
+            if (!pkg_name_safe(base)) { fprintf(stderr, "aet: unsafe file name in URL\n"); return 1; }
             snprintf(dl, sizeof(dl), "%s/downloads/%s", rp("/var/lib/aet"), base);
             mkdir_p(rp("/var/lib/aet/downloads"));
             printf("aet: downloading %s\n", a);
             if (http_get(a, dl) != 0) { fprintf(stderr, "aet: download failed\n"); return 1; }
+            {
+                char sigurl[600], dlsig[720];
+                snprintf(sigurl, sizeof(sigurl), "%s.sig", a);
+                snprintf(dlsig, sizeof(dlsig), "%s.sig", dl);
+                unlink(dlsig);
+                http_get(sigurl, dlsig);
+            }
             return install_file(dl, 0);
         }
         if (strchr(a, '/') || (access(a, R_OK) == 0 && (strstr(a, ".asp") || strstr(a, ".axp"))))

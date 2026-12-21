@@ -1,6 +1,6 @@
 # Aether Linux 架构设计
 
-版本 2.6.0 "Nebula"
+版本 2.6.1 "Nebula"
 
 ## 1. 总览
 
@@ -94,6 +94,31 @@
 - 安全：每应用 UID 沙箱 + 权限弹窗、Root Manager、Bootloader 锁、RSA-2048 仓库签名。
 - 明确不做 / 跳过：硬件音频输出、Android APK 内直接运行真实 `.axp/.asp`（由 proot / 小小容器替代）。
 
+
+## 2.6.1 "Nebula" — security hardening (audit fixes)
+
+- **aetherd control plane**: `/run/aetherd.sock` is 0600 root:root, `/run` is 0755; `handle_client()`
+  reads `SO_PEERCRED`: `start/stop/runlevel/unlock-bootloader/relock-bootloader/soft-reboot` require
+  uid 0; `reboot/poweroff/perm-set/apphome` allow uid 0 or 2000-9999 (desktop user); sandbox app uids
+  (10000+) get read-only `status/ping/list/bl-status`. Display/input devices (`fb0`, `dri/card*`,
+  `input/event*`, `console`, `tty0/1`) default to 0600 root and are chowned to the logged-in user by
+  `aurora-login` just before `setuid()`.
+- **Browser**: `fetch_url()` forks and `execvp()`s curl/wget with an argv array (no shell); `-k` and
+  `--no-check-certificate` are gone. **Runtime**: `NAT_EXEC_CMD` is disabled (`aetrt.c` returns -1).
+- **aet**: RSA-2048-only signatures (legacy HMAC removed); `install_file()` requires `<pkg>.sig`
+  (dev bypass `AETHER_ALLOW_UNSIGNED=1`); hooks run from `mkstemp` files in a 0700 dir; package names
+  and archive member paths are validated; `aet remove` purges `.apps/<pkg>`, `uids.db`,
+  `permissions.db`, `pkgfp.db`; `aet ab apply` verifies `<tar>.sig` and rejects `..`/absolute tar
+  members; no `system()` calls remain. `permissions.db` is written only by aetherd (`perm-set`),
+  grant lines carry the package fingerprint (`pkgfp.db`) so reinstalling a different package
+  invalidates old grants. **Desktop**: invalid package ids are refused (no uid-0 fallback).
+- **Supply chain**: `tools/repo_private.pem` was deleted and rotated (new key outside the repo,
+  GitHub secret `AETHER_REPO_PRIVATE_PEM`); `tools/repo_public.pem`, `rootfs/etc/aether/repo.pub`
+  and `DEFAULT_RSA_N` carry the new modulus. Kernel bumped to **6.6.140**. `abcc` has no unbounded
+  `strcpy`. `.apps` is 0711; app log is 0600; `uids.db` writes take `flock`.
+- Remaining known limits: SELinux still permissive by default (runtime xattr labelling cannot write
+  into a read-only `/system`), bootloader-lock checksum stays in userspace, desktop identity is not
+  unified, aetherd has no seccomp/capability drops.
 
 ## 2.6.0 "Nebula" additions
 

@@ -2,7 +2,7 @@
 
 > 目标：**只补缺点，只学他们好的地方，不学坏的。**
 > 不学 Android 的预装广告 / 行为遥测 / 封闭组件；不学传统发行版的分裂包体系、臃肿依赖、默认不友好的桌面。
-> 当前版本 **2.6.0 "Nebula"**（详见 `docs/ROADMAP.md`）。
+> 当前版本 **2.6.1 "Nebula"**（详见 `docs/ROADMAP.md`）。
 
 ## 已补齐的长处（Aether 已具备）
 
@@ -10,7 +10,7 @@
 |---|---|---|---|
 | 自研 init / 服务监管 | ✓ init | systemd / openrc | ✓ `aetherd` + `aetherctl`（服务监管、runlevel、soft-reboot、模块） |
 | 包管理 + 仓库 | Play Store / APK | apt / dnf / pacman | ✓ `aet`（`.asp` / `.axp`）+ 官方/社区双仓库 |
-| 包 / 仓库签名 | APK v2/v3 | 仓库签名 | ✓ **2.1.0/2.6.0** RSA-2048 PKCS#1 v1.5 / SHA-256 验签（兼容旧 HMAC） |
+| 包 / 仓库签名 | APK v2/v3 | 仓库签名 | ✓ **2.6.1** 仅 RSA-2048 PKCS#1 v1.5 / SHA-256 验签（HMAC 分支已删除）；`aet install` 强制包签名（`<pkg>.sig`，开发开关 `AETHER_ALLOW_UNSIGNED=1`）；`aet ab` 镜像验签 + 路径穿越检查；**私钥不在仓库**（CI secret `AETHER_REPO_PRIVATE_PEM`） |
 | 应用运行时 | ART | 原生 ELF | ✓ 原生 + 自研 **AetherRT**（`.abc` / `avm` 解释器 + **x86_64 与 ARM64 机器码 JIT** / `aot` / `abcc` / `abcasm`） |
 | 字节码 JIT | ART JIT/AOT | — | ✓ **2.5.0** 函数级原生 x86_64 JIT（`jit_x64.c`）+ **ARM64 JIT**（`jit_arm64.c`，`test_jit_arm64.sh` 在 qemu-aarch64 验证），安装期 `aot` 保留；两个架构能力一致 |
 | 多语言兼容层 | Kotlin/JVM、NDK | — | ✓ **2.5.0** Java `.class` 转译（浮点/对象/StringBuilder/拼接/位运算）与 WASM 转译（字节内存/data/全局/完整控制流） |
@@ -52,6 +52,7 @@
 | 安装器引导器 | grub/systemd-boot | 有 extlinux/grub 时自动安装，否则仅拷贝内核到 /boot | 取决于 live 环境工具 |
 | 硬件 Wi-Fi 驱动 | 厂商/内核驱动 | **2.6.0** 内核配置已启用 cfg80211/mac80211 + 常见 USB/PCI 驱动（rtl8xxxu/rtw88/mt7601u/ath9k_htc，arm64 另含 brcmfmac + USB 控制器）；用户态 wpa_supplicant/iw | 固件文件（/lib/firmware）与手机 SoC 内嵌 Wi-Fi 驱动取决于内核配置与目标机型 |
 | Android APK 内运行真实 `.axp/.asp` | — | 改由小小容器 Aether 版 / Termux proot 真实运行 | **明确不做** |
+| 安全审计遗留（2.6.1 后如实保留） | polkit / 内核强制 / 统一权限服务 | S1–S6、H1–H4、M3/M7/M8/M9 已修；仍存在：SELinux 默认 permissive（6 域策略未在 enforcing 下实测）、Bootloader 锁校验在用户态（FNV 校验和）、桌面身份未统一（登录用户 2000 / `aether.nologin=1` 时 root）、aetherd 未启用 seccomp/能力收窄、`/system` 只读时运行时打标失败（需构建期 setfiles） | 后续迭代 |
 
 ## 明确不学的
 
