@@ -50,6 +50,11 @@ jobs:
       - name: Build Aether components
         run: bash scripts/build-system.sh
 
+      - name: Runtime + transpiler tests (JIT vs interpreter)
+        run: |
+          BIN=out/bin bash tools/test_jit.sh
+          BIN=out/bin bash tools/test_transpilers.sh
+
       - name: Build example packages (.asp / .axp)
         run: bash scripts/build-packages.sh
 
