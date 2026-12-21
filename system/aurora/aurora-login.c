@@ -132,7 +132,8 @@ launch:;
     if (geteuid() == 0) {
         /* Security: display + input devices are root-only by default; hand them to the
          * logged-in desktop user right before dropping privileges (0600 owned by uid). */
-        static const char *devs[] = { "/dev/fb0", "/dev/dri/card0", "/dev/dri/card1", "/dev/tty0", NULL };
+        static const char *devs[] = { "/dev/fb0", "/dev/dri/card0", "/dev/dri/card1", "/dev/tty0",
+                                       "/dev/console", NULL };
         for (int di = 0; devs[di]; di++) { chown(devs[di], uid, uid); chmod(devs[di], 0600); }
         DIR *dd = opendir("/dev/input");
         if (dd) {
