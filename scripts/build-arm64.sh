@@ -404,7 +404,7 @@ host_tools_build() {
   command -v gcc >/dev/null 2>&1 || { warn "host gcc missing, skipping package tools"; return 1; }
   gcc -O2 -w -o "$h/abcc" "$ROOT/system/runtime/abcc.c" "$ROOT/system/runtime/abc.c" || return 1
   gcc -O2 -w -o "$h/aet" "$ROOT/system/aet/aet.c" "$ROOT/system/aet/zip.c" \
-      "$ROOT/system/aet/sha256.c" -lz || return 1
+      "$ROOT/system/aet/sha256.c" "$ROOT/system/aet/rsa.c" -lz || return 1
   return 0
 }
 
