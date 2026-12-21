@@ -32,10 +32,10 @@
       }).join('\n\n');
     }
     return {
-      'welcome.txt': 'Welcome to Aether Linux 2.1.0 "Lumen".\n' +
+      'welcome.txt': 'Welcome to Aether Linux 2.2.0 "Nova".\n' +
         'This handheld runs the Aether runtime on top of Android.\n' +
         'Open the Repository app to install packages from the official or community sources.',
-      'aether-release': 'NAME="Aether Linux"\nVERSION="2.1.0"\nCODENAME="Lumen"\nID=aether\nPRETTY_NAME="Aether Linux 2.1.0 (Lumen)"',
+      'aether-release': 'NAME="Aether Linux"\nVERSION="2.2.0"\nCODENAME="Nova"\nID=aether\nPRETTY_NAME="Aether Linux 2.2.0 (Nova)"',
       'notes.txt': noteText || '(no notes yet - create one in the Notes app)'
     };
   }
@@ -132,7 +132,7 @@
         },
 
         aether: function () {
-          print('<span class="term-cyan term-bold">  AETHER LINUX 2.1.0 "Lumen"</span>');
+          print('<span class="term-cyan term-bold">  AETHER LINUX 2.2.0 "Nova"</span>');
           print('<span class="term-dim">  handheld edition - Aurora desktop environment</span>');
           print('<span class="term-dim">  type </span><span class="term-cyan">help</span><span class="term-dim"> to list commands, </span>' +
             '<span class="term-cyan">neofetch</span><span class="term-dim"> for system info</span>');
@@ -149,9 +149,9 @@
             '<div class="nf-info">' +
               '<div><b>aether</b>@<b>aurora</b></div>' +
               '<div class="term-dim">-----------------</div>' +
-              '<div><b>OS</b>: Aether Linux 2.1.0 Lumen (' + AT.esc(info.native ? 'Android runtime' : 'browser preview') + ')</div>' +
+              '<div><b>OS</b>: Aether Linux 2.2.0 Nova (' + AT.esc(info.native ? 'Android runtime' : 'browser preview') + ')</div>' +
               '<div><b>Kernel</b>: aether-6.9.0-aurora</div>' +
-              '<div><b>Shell</b>: ayctl 2.1.0</div>' +
+              '<div><b>Shell</b>: ayctl 2.2.0</div>' +
               '<div><b>DE</b>: Aurora (' + AT.esc(mode) + ' shell)</div>' +
               '<div><b>Device</b> ' + AT.esc(info.model ? (info.manufacturer + ' ' + info.model) : 'unknown') + '</div>' +
               '<div><b>Android</b> ' + AT.esc(info.release || 'n/a') + ' (API ' + AT.esc(info.sdkInt || 'n/a') + ')</div>' +
@@ -361,7 +361,7 @@
       });
 
       // ---------------------------------------------------------------- banner
-      print('<span class="term-cyan term-bold">Aether Linux 2.1.0 "Lumen"</span> <span class="term-dim">- handheld shell</span>');
+      print('<span class="term-cyan term-bold">Aether Linux 2.2.0 "Nova"</span> <span class="term-dim">- handheld shell</span>');
       print('<span class="term-dim">Type </span><span class="term-cyan">help</span><span class="term-dim"> for commands, </span>' +
         '<span class="term-cyan">neofetch</span><span class="term-dim"> for system info, </span>' +
         '<span class="term-cyan">install hello</span><span class="term-dim"> to try the repo.</span>');

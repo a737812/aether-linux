@@ -28,7 +28,7 @@ env:
   KVER: 6.6.63
   BBVER: 1.36.1
   ZLIBVER: 1.3.1
-  AETHER_VERSION: 2.1.0
+  AETHER_VERSION: 2.2.0
 
 jobs:
   build:
@@ -46,7 +46,7 @@ jobs:
             build-essential bison flex bc libssl-dev libelf-dev libncurses-dev \
             cpio gzip xz-utils bzip2 zlib1g-dev ca-certificates curl wget \
             gcc-aarch64-linux-gnu libc6-arm64-cross libc6-dev-arm64-cross \
-            qemu-system-arm ipxe-qemu
+            qemu-system-arm ipxe-qemu zstd
           # libc6-arm64-cross ships the runtime only (libc.so.6, ld-linux-aarch64.so.1)
           # libc6-dev-arm64-cross ships headers + libc.a + crt1.o (needed for the
           # static arm64 busybox and for linking our own binaries).
@@ -98,6 +98,9 @@ jobs:
       - name: Package artifacts
         run: bash scripts/build-arm64.sh pack
 
+      - name: Package proot rootfs (Termux / Tiny Container)
+        run: bash scripts/build-arm64.sh proot
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -108,6 +111,8 @@ jobs:
             out/arm64/initrd.cpio.gz
             out/arm64/serial-aarch64.log
             out/arm64/aether-linux-${{ env.AETHER_VERSION }}-arm64.tar.gz
+            out/arm64/aether-proot-arm64.tar.xz
+            out/arm64/aether-proot-arm64.tar.zst
             out/arm64/repo/index.txt
             out/arm64/repo/*.asp
             out/arm64/repo/*.axp
@@ -126,12 +131,13 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --title "Aether Linux ${TAG}" \
-              --notes "Aether Linux 2.1.0 \"Lumen\" — arm64 (aarch64) port: Linux 6.6 LTS Image + initrd.cpio.gz, static busybox, aetherd/aet/avm/abcc/Aurora Desktop cross built for arm64, QEMU serial boot log. Boot it with: qemu-system-aarch64 -M virt -cpu cortex-a57 -m 512 -nographic -kernel Image -initrd initrd.cpio.gz -append \"console=ttyAMA0,115200 rdinit=/sbin/init\" -device virtio-gpu-pci" \
+              --notes "Aether Linux 2.2.0 \"Nova\" — arm64 (aarch64) port: Linux 6.6 LTS Image + initrd.cpio.gz, static busybox, aetherd/aet/avm/abcc/Aurora Desktop cross built for arm64, QEMU serial boot log. Boot it with: qemu-system-aarch64 -M virt -cpu cortex-a57 -m 512 -nographic -kernel Image -initrd initrd.cpio.gz -append \"console=ttyAMA0,115200 rdinit=/sbin/init\" -device virtio-gpu-pci" \
               || true
           fi
           shopt -s nullglob
           files=(out/arm64/Image out/arm64/Image.gz out/arm64/initrd.cpio.gz \
-                 out/arm64/serial-aarch64.log out/arm64/aether-linux-*-arm64.tar.gz)
+                 out/arm64/serial-aarch64.log out/arm64/aether-linux-*-arm64.tar.gz \
+                 out/arm64/aether-proot-arm64.tar.xz out/arm64/aether-proot-arm64.tar.zst)
           for f in "${files[@]}"; do
             [ -f "$f" ] || continue
             ok=0

@@ -1,9 +1,9 @@
 NAME="Aether Linux"
 ID=aether
-VERSION_ID="2.1.0"
-VERSION="2.1.0 (Lumen)"
+VERSION_ID="2.2.0"
+VERSION="2.2.0 (Nova)"
 VERSION_CODENAME=ion
-PRETTY_NAME="Aether Linux 2.1.0 (Lumen)"
+PRETTY_NAME="Aether Linux 2.2.0 (Nova)"
 HOME_URL="https://github.com/a737812/aether-linux"
 SUPPORT_URL="https://github.com/a737812/aether-linux/issues"
 BUG_REPORT_URL="https://github.com/a737812/aether-linux/issues"

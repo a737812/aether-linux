@@ -88,7 +88,7 @@ if [ ! -f "$ROOTFS/etc/aether/repo.key" ]; then
   echo "aether-repo-key-v1" > "$ROOTFS/etc/aether/repo.key"
   chmod 0600 "$ROOTFS/etc/aether/repo.key"
 fi
-echo "Aether Linux 2.1.0" > "$ROOTFS/system/VERSION"
+echo "Aether Linux 2.2.0" > "$ROOTFS/system/VERSION"
 ( cd "$ROOTFS/system/bin" && sha256sum * > "$ROOTFS/system/manifest.sha256" )
 ln -sf /sbin/aetherd "$ROOTFS/sbin/init"
 

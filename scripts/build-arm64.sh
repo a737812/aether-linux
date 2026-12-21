@@ -17,7 +17,7 @@
 #   FORCE=1 rebuild even if outputs exist   SMOKE_TIMEOUT=180
 #   SMOKE_NIC=1 attach a virtio-net-pci NIC   SMOKE_SCREENSHOT=1 best effort
 #   PREINSTALL=1 install the example .asp/.axp into the rootfs (via host aet)
-#   QEMU=qemu-system-aarch64   AETHER_VERSION=2.1.0
+#   QEMU=qemu-system-aarch64   AETHER_VERSION=2.2.0
 #
 # Host packages expected (see .github/workflows/arm64.yml):
 #   build-essential bison flex bc libssl-dev libelf-dev libncurses-dev cpio
@@ -41,7 +41,7 @@ SMOKE_NIC="${SMOKE_NIC:-1}"
 SMOKE_SCREENSHOT="${SMOKE_SCREENSHOT:-1}"
 PREINSTALL="${PREINSTALL:-1}"
 QEMU="${QEMU:-qemu-system-aarch64}"
-AETHER_VERSION="${AETHER_VERSION:-2.1.0}"
+AETHER_VERSION="${AETHER_VERSION:-2.2.0}"
 KFRAG="${KFRAG:-$ROOT/scripts/aether-arm64.config}"
 
 SYSROOT="${SYSROOT:-/usr/aarch64-linux-gnu}"
@@ -351,7 +351,7 @@ busybox_build() {
 # inside the image to turn .abc into .oat. aet's try_aot() returns silently when
 # /usr/bin/aot is absent, so bytecode apps still run under avm (interpreted).
 SYSTEM_TARGETS="aetherd aetherctl aet avm abcc abcasm aurora-desktop \
-aurora-term aurora-files aurora-store aurora-settings aurora-edit aurora-calc aurora-about"
+aurora-term aurora-files aurora-store aurora-settings aurora-edit aurora-calc aurora-about aurora-installer aurora-bl aurora-root aurora-browser aurora-login aurora-logs"
 
 system_build() {
   stage "Aether userland (aarch64)"
@@ -434,10 +434,10 @@ packages_build() {
     echo "$1|$2|$3|$4|$5|$sum"
   }
   {
-    [ -f "$repo/hello.axp" ]          && idx_line hello application 2.1.0 "Hello from Aether bytecode (bytecode app)" hello.axp
-    [ -f "$repo/fib.axp" ]            && idx_line fib application 2.1.0 "Fibonacci numbers via AetherRT bytecode" fib.axp
-    [ -f "$repo/native-hello.axp" ]   && idx_line native-hello application 2.1.0 "Native ELF application with AGP window" native-hello.axp
-    [ -f "$repo/aether-welcome.asp" ] && idx_line aether-welcome software 2.1.0 "Aether Linux welcome command-line tool" aether-welcome.asp
+    [ -f "$repo/hello.axp" ]          && idx_line hello application 2.2.0 "Hello from Aether bytecode (bytecode app)" hello.axp
+    [ -f "$repo/fib.axp" ]            && idx_line fib application 2.2.0 "Fibonacci numbers via AetherRT bytecode" fib.axp
+    [ -f "$repo/native-hello.axp" ]   && idx_line native-hello application 2.2.0 "Native ELF application with AGP window" native-hello.axp
+    [ -f "$repo/aether-welcome.asp" ] && idx_line aether-welcome software 2.2.0 "Aether Linux welcome command-line tool" aether-welcome.asp
     true
   } > "$repo/index.txt"
   log "packages: $(ls "$repo" | tr '\n' ' ')"
@@ -499,7 +499,8 @@ usr/share/aether/common,usr/share/aether/repo,usr/share/aether/apps,usr/share/ap
   # --- first-party binaries ------------------------------------------------
   install -m 0755 "$OUT/bin/aetherd" "$RFS/sbin/aetherd"
   for b in aetherctl aet avm abcc abcasm aurora-desktop aurora-term aurora-files \
-           aurora-store aurora-settings aurora-edit aurora-calc aurora-about; do
+           aurora-store aurora-settings aurora-edit aurora-calc aurora-about \
+           aurora-installer aurora-bl aurora-root aurora-browser aurora-login aurora-logs; do
     [ -x "$OUT/bin/$b" ] && install -m 0755 "$OUT/bin/$b" "$RFS/usr/bin/$b"
   done
   ln -sf /sbin/aetherd "$RFS/sbin/init"          # replaces busybox init link
@@ -685,6 +686,40 @@ PY
 }
 
 # ----------------------------------------------------------------------------
+# ----------------------------------------------------------------------------
+# stage: proot — Termux / Tiny Container proot rootfs tarballs (+ entry script)
+# ----------------------------------------------------------------------------
+proot() {
+  stage "packaging proot rootfs (Termux / Tiny Container)"
+  [ -d "$RFS/bin" ] || die "rootfs not built yet (run the rootfs stage first)"
+  mkdir -p "$RFS/usr/bin"
+  cat > "$RFS/usr/bin/aether-proot" <<'PEOF'
+#!/bin/sh
+# aether-proot — Aurora Desktop inside a proot container (no kernel, no fb0/DRM).
+# Serves the desktop over VNC/RFB on 127.0.0.1:${AURORA_VNC_PORT:-5900}.
+export PATH=/usr/local/bin:/usr/bin:/bin:/sbin:/usr/sbin
+export HOME="${HOME:-/home/aether}"
+export USER="${USER:-aether}"
+export AURORA_VNC=1
+export AURORA_VNC_PORT="${AURORA_VNC_PORT:-5900}"
+export AURORA_W="${AURORA_W:-800}"
+export AURORA_H="${AURORA_H:-600}"
+mkdir -p /run /tmp /var/log /var/lib/aet 2>/dev/null || true
+chmod 1777 /tmp 2>/dev/null || true
+echo "Aether Linux (proot) — Aurora Desktop VNC on 127.0.0.1:${AURORA_VNC_PORT}"
+exec /usr/bin/aurora-desktop
+PEOF
+  chmod 0755 "$RFS/usr/bin/aether-proot"
+  ln -sf /usr/bin/aether-proot "$RFS/usr/bin/aether-start"
+  rm -f "$OUT/aether-proot-arm64.tar.xz" "$OUT/aether-proot-arm64.tar.zst"
+  tar -C "$RFS" --exclude=./proc --exclude=./sys --exclude=./dev -cf - . | xz -T0 -6 > "$OUT/aether-proot-arm64.tar.xz"
+  if command -v zstd >/dev/null 2>&1; then
+    tar -C "$RFS" --exclude=./proc --exclude=./sys --exclude=./dev -cf - . | zstd -T0 -3 -q -o "$OUT/aether-proot-arm64.tar.zst"
+    cp "$OUT/aether-proot-arm64.tar.zst" "$OUT/rootfs.tar.zst"
+  fi
+  ls -la "$OUT/aether-proot-arm64.tar."* 2>/dev/null || true
+}
+
 # stage: pack — release tarball
 # ----------------------------------------------------------------------------
 pack() {
@@ -715,9 +750,10 @@ run_stage() {
     packages) packages_build ;;
     rootfs)   rootfs_build ;;
     smoke)    smoke_test ;;
+    proot)    proot ;;
     pack)     pack ;;
     all)      deps_check; zlib_build; kernel_build; busybox_build; system_build
-              packages_build; rootfs_build; smoke_test; pack ;;
+              packages_build; rootfs_build; smoke_test; proot; pack ;;
     *)        die "unknown stage '$1' (use: deps zlib kernel busybox system packages rootfs smoke pack all)" ;;
   esac
 }

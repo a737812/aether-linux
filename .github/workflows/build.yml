@@ -66,14 +66,14 @@ jobs:
         run: bash scripts/ui-test.sh
 
       - name: QEMU smoke test (boot to Aurora Desktop + phone mode)
-        run: bash scripts/smoke-test.sh out/aether-linux-2.1.0-x86_64.iso
+        run: bash scripts/smoke-test.sh out/aether-linux-2.2.0-x86_64.iso
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: aether-linux-2.1.0-x86_64
+          name: aether-linux-2.2.0-x86_64
           path: |
-            out/aether-linux-2.1.0-x86_64.iso
+            out/aether-linux-2.2.0-x86_64.iso
             out/initrd.cpio.gz
             out/screens/desktop.png
             out/screens/mobile.png
@@ -96,11 +96,11 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --title "Aether Linux ${TAG}" \
-              --notes "Aether Linux 2.1.0 \"Lumen\" — language & crypto release. New: (1) Real CJK glyphs: Aurora Desktop renders UTF-8 Chinese with a 16x16 bitmap font (7459 glyphs, GB2312 + punctuation, generated from Noto Sans CJK SC into common/font16_cjk.h); ASCII keeps the 8x16 font. (2) Asymmetric repository signatures: RSA-2048 PKCS#1 v1.5 over SHA-256 verified in aet (own Montgomery bignum, no OpenSSL); tools/sign_repo.py signs index, aet update rejects mismatches; /etc/aether/repo.pub overrides the built-in key; 64-hex legacy HMAC signatures still accepted. (3) Lock-screen password: aetherctl set-lockpass <pw> / clear-lockpass (SHA-256 hash stored in desktop.conf lock_pw, masked dots on the lock screen). (4) AetherRT JIT: avm compiles .abc to native .oat on first run (aot), caches it in /tmp/aether-jit and executes it directly; later runs reuse the cache, interpreter fallback (AETHER_JIT=0 disables). (5) Java & WebAssembly transpilers: tools/java2a.py (Java .class subset: ints, locals, branches, static methods, System.out.println/print) and tools/wasm2a.py (WASM subset: i32 ops, locals, if/else, loops, calls, env.print) emit Aether-C that abcc compiles to .abc; tools/test_transpilers.sh runs the samples. (6) SELinux LSM compiled into the kernel config (CONFIG_SECURITY_SELINUX=y + bootparam/disable); no policy is loaded yet so it stays inactive. Carried over: DRM/KMS backend, overlay persistence, aurora-login, F11 recording, volume/network/logs, folders rename/remove, browser CSS/forms, OSK + lock screen, Root Manager, modules, Store, Phone edition, arm64, Android APK. Not done: hardware audio output (skipped on request), running real .axp/.asp inside the Android APK."
+              --notes "Aether Linux 2.2.0 \"Nova\" — proot/container release. New: (1) Aurora Desktop VNC/RFB 3.8 server: with AURORA_VNC=1 the desktop runs with no framebuffer device and serves the screen on 127.0.0.1:5900 (AURORA_VNC_PORT) to any VNC client (AVNC, RealVNC, noVNC); pointer and keyboard events are fed back into the desktop. (2) Proot rootfs for Termux / Tiny Container: arm64 aether-proot-arm64.tar.xz and .tar.zst (rootfs.tar.zst) with /usr/bin/aether-proot entry; AGP socket falls back to /tmp/aurora.sock when /run is unwritable. (3) Termux one-click installer scripts/termux/install-aether.sh (downloads the rootfs, creates the `aether` command) + shell helper; TUR community package skeleton in termux/tur-package/aether-proot. Carried over: CJK glyphs, RSA-2048 repo signatures, lock password, JIT cache, Java/WASM transpilers, DRM/KMS, overlay persistence, multi-user login, Root Manager, modules, Phone edition, arm64, Android APK."
           fi
           # other workflows (android / arm64) may have created the release first — always upload
           gh release upload "$TAG" --clobber \
-            out/aether-linux-2.1.0-x86_64.iso \
+            out/aether-linux-2.2.0-x86_64.iso \
             out/screens/desktop.png \
             out/screens/mobile.png \
             out/screens/store-phone.png \

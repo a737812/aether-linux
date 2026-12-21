@@ -8,8 +8,8 @@
 
   var AT = root.AT = root.AT || {};
 
-  AT.VERSION = '2.1.0';
-  AT.CODENAME = 'Lumen';
+  AT.VERSION = '2.2.0';
+  AT.CODENAME = 'Nova';
   AT.BUILD = 3;
 
   // ------------------------------------------------- tiny ES5-safe polyfills
