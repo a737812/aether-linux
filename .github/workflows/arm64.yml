@@ -163,7 +163,7 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --title "Aether Linux ${TAG}" \
-              --notes "Aether Linux 2.6.1 \"Nebula\" — arm64 (aarch64) build: Linux 6.6.140 Image + initrd.cpio.gz, static busybox, aetherd/aet/avm/abcc/Aurora Desktop cross built for arm64 (incl. native ARM64 machine-code JIT), arm64 proot rootfs, QEMU serial boot log. 2.6.1 security audit fixes: SO_PEERCRED control socket, device perms, browser execvp, exec_cmd disabled, RSA-only signatures for packages/A-B, fingerprint-bound permissions, kernel 6.6.140." \
+              --notes "Aether Linux 2.6.1 \"Nebula\" — arm64 (aarch64) build: Linux 6.6.140 Image + initrd.cpio.gz, static busybox, aetherd/aet/avm/abcc/Aurora Desktop cross built for arm64 (incl. native ARM64 machine-code JIT), arm64 proot rootfs, QEMU serial boot log. 2.6.1 security audit fixes: SO_PEERCRED control socket, device perms, browser execvp, exec_cmd disabled, RSA-only signatures for packages/A-B, fingerprint-bound permissions, kernel 6.6.140."
               || true
           fi
           shopt -s nullglob
