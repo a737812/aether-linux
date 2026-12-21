@@ -222,21 +222,33 @@ static void setup_persist(void) {
 static void trim(char *s);
 static int boot_has(const char *kv);
 /* SELinux: if a compiled policy is installed (/etc/selinux/policy), load it into the
- * kernel LSM (/sys/fs/selinux/load) and switch to enforcing unless selinux=0. */
+ * kernel LSM (/sys/fs/selinux/load). Default mode is permissive; boot with
+ * selinux=enforcing to enforce, or selinux=0 to skip loading entirely. */
 static void selinux_init(void) {
-    if (access("/sys/fs/selinux", F_OK) != 0) { logmsg("selinux: LSM inactive in this kernel"); return; }
+    if (access("/sys/fs/selinux", F_OK) != 0) {
+        mkdir("/sys/fs/selinux", 0755);
+        if (mount("selinuxfs", "/sys/fs/selinux", "selinuxfs", 0, NULL) != 0) {
+            logmsg("selinux: LSM inactive in this kernel"); return;
+        }
+    }
     if (boot_has("selinux=0")) { logmsg("selinux: disabled by boot parameter"); return; }
     const char *pol = "/etc/selinux/policy";
     int pf = open(pol, O_RDONLY);
-    if (pf < 0) { logmsg("selinux: no policy at %s, staying permissive/disabled", pol); return; }
+    if (pf < 0) { logmsg("selinux: no policy at %s, staying disabled", pol); return; }
     int lf = open("/sys/fs/selinux/load", O_WRONLY);
     if (lf < 0) { close(pf); logmsg("selinux: cannot open /sys/fs/selinux/load"); return; }
-    char buf[65536]; ssize_t n; size_t tot = 0;
-    while ((n = read(pf, buf, sizeof(buf))) > 0) { ssize_t w = write(lf, buf, (size_t)n); if (w <= 0) break; tot += (size_t)w; }
+    char buf[65536]; ssize_t n; size_t tot = 0; int failed = 0;
+    while ((n = read(pf, buf, sizeof(buf))) > 0) {
+        ssize_t w = write(lf, buf, (size_t)n);
+        if (w <= 0) { failed = errno; break; }
+        tot += (size_t)w;
+    }
     close(pf); close(lf);
+    if (failed) { logmsg("selinux: policy load failed: %s", strerror(failed)); return; }
+    int enforce = boot_has("selinux=enforcing") ? 1 : 0;
     int ef = open("/sys/fs/selinux/enforce", O_WRONLY);
-    if (ef >= 0) { const char *v = boot_has("selinux=permissive") ? "0" : "1"; ssize_t r = write(ef, v, 1); (void)r; close(ef); }
-    logmsg("selinux: policy loaded (%zu bytes), mode=%s", tot, boot_has("selinux=permissive") ? "permissive" : "enforcing");
+    if (ef >= 0) { const char *v = enforce ? "1" : "0"; ssize_t r = write(ef, v, 1); (void)r; close(ef); }
+    logmsg("selinux: policy loaded (%zu bytes), mode=%s", tot, enforce ? "enforcing" : "permissive");
 }
 
 /* ---------------- bootloader lock ----------------
