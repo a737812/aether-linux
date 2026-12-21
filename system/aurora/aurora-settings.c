@@ -350,7 +350,7 @@ static void render_nav(void) {
 static void render_update(void) {
     int W = ui.w, H = ui.h;
     draw_header("System Update");
-    char ver[64] = "2.2.0";
+    char ver[64] = "2.3.0";
     first_line_of("/etc/aether/version", ver, sizeof(ver));
     char t[128];
     snprintf(t, sizeof(t), "Installed: %s", ver);
@@ -396,7 +396,7 @@ static void render_about(void) {
     int W = ui.w, H = ui.h;
     draw_header("About");
     char buf[160];
-    char ver[64] = "2.2.0", kern[96] = "", host[64] = "aether";
+    char ver[64] = "2.3.0", kern[96] = "", host[64] = "aether";
     first_line_of("/etc/aether/version", ver, sizeof(ver));
     first_line_of("/proc/sys/kernel/osrelease", kern, sizeof(kern));
     first_line_of("/proc/sys/kernel/hostname", host, sizeof(host));
@@ -404,7 +404,7 @@ static void render_about(void) {
     snprintf(buf, sizeof(buf), "Aether Linux %s", ver); fit(16, y, UI_CYAN, buf, W - 32); y += 22;
     snprintf(buf, sizeof(buf), "Kernel: Linux %s", kern); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
     snprintf(buf, sizeof(buf), "Hostname: %s", host); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
-    snprintf(buf, sizeof(buf), "Desktop: Aurora Desktop 2.2.0 \"Nova\""); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
+    snprintf(buf, sizeof(buf), "Desktop: Aurora Desktop 2.3.0 \"Orbit\""); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
     snprintf(buf, sizeof(buf), "Runtime: AetherRT (.abc bytecode, avm + AOT .oat)"); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
     long up = 0;
     FILE *f = fopen("/proc/uptime", "r");

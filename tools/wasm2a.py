@@ -24,7 +24,7 @@ def sleb(b, i):
 class Mod: pass
 
 def parse(b):
-    m = Mod(); m.types=[]; m.funcs=[]; m.imports=[]; m.exports={}; m.bodies=[]
+    m = Mod(); m.types=[]; m.funcs=[]; m.imports=[]; m.exports={}; m.bodies=[]; m.globals=[]
     assert b[:4] == b'\0asm', 'not a wasm module'
     i = 8
     while i < len(b):
@@ -52,6 +52,16 @@ def parse(b):
             n, i = uleb(b, i)
             for _ in range(n):
                 ti, i = uleb(b, i); m.funcs.append(ti)
+        elif sec == 6:
+            n, i = uleb(b, i)
+            for _ in range(n):
+                ty = b[i]; mut = b[i+1]; i += 2
+                # init expr: i32.const N end (only this form supported)
+                assert b[i] == 0x41, 'unsupported global init'
+                v, i = sleb(b, i + 1)
+                assert b[i] == 0x0b, 'unsupported global init end'
+                i += 1
+                m.globals.append(v)
         elif sec == 7:
             n, i = uleb(b, i)
             for _ in range(n):
@@ -159,6 +169,18 @@ def compile_func(m, fidx, name, body):
                 args = [pop() for _ in ps2][::-1]
                 t = tmp(); fn.emit('%s = wf%d(%s);' % (t, ci - nimp, ', '.join(args)))
                 if rs2: push(t)
+        elif op == 0x23:  # global.get
+            gi, i = uleb(b, i); push('gw%d' % gi)
+        elif op == 0x24:  # global.set
+            gi, i = uleb(b, i); v = pop(); fn.emit('gw%d = %s;' % (gi, v))
+        elif op == 0x1b:  # select
+            c = pop(); bv = pop(); av = pop(); t = tmp(); fn.emit('%s = (%s ? %s : %s);' % (t, c, av, bv)); push(t)
+        elif op in (0x28, 0x2c, 0x2d):  # i32.load / load8_s / load8_u
+            _al, i = uleb(b, i); _off, i = uleb(b, i)
+            a = pop(); t = tmp(); fn.emit('%s = wmem[(%s / 4) %% 4096];' % (t, a)); push(t)
+        elif op in (0x36, 0x3a):  # i32.store / store8
+            _al, i = uleb(b, i); _off, i = uleb(b, i)
+            v = pop(); a = pop(); fn.emit('wmem[(%s / 4) %% 4096] = %s;' % (a, v))
         elif op == 0x1a: pop()
         elif op == 0x0f:
             if fn.stack: v = pop(); fn.emit('return %s;' % v)
@@ -181,6 +203,9 @@ def main():
     for k, body in enumerate(m.bodies):
         fns.append(compile_func(m, nimp + k, 'wf%d' % k, body))
     out = ['/* translated from %s by wasm2a.py */' % src]
+    out.append('int wmem[4096];')
+    for gi, gv in enumerate(m.globals):
+        out.append('int gw%d = %d;' % (gi, gv))
     for k, fn in enumerate(fns):
         ti = m.funcs[k]; ps, rs = m.types[ti]
         loc = ['l%d' % j for j in range(fn.nparams)]
@@ -188,9 +213,8 @@ def main():
         temps = ['t%d' % j for j in range(fn.ntemp)]
         args = ', '.join('int l%d' % j for j in range(len(ps)))
         out.append('int wf%d(%s) {' % (k, args))
-        decls = extra + temps
-        if decls: out.append('  int ' + ', '.join([d if '=' in d else d for d in decls]) + ';')
-        for d in extra: out.append('  %s;' % d)
+        if temps: out.append('  int ' + ', '.join(temps) + ';')
+        for d in extra: out.append('  int %s;' % d)
         for s in fn.stmts: out.append('  ' + s)
         out.append('  return %d;' % (0 if not rs else 0))
         out.append('}')

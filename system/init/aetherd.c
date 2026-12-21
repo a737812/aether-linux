@@ -220,6 +220,7 @@ static void setup_persist(void) {
 }
 
 static void trim(char *s);
+static int boot_has(const char *kv);
 /* SELinux: if a compiled policy is installed (/etc/selinux/policy), load it into the
  * kernel LSM (/sys/fs/selinux/load) and switch to enforcing unless selinux=0. */
 static void selinux_init(void) {
@@ -503,7 +504,7 @@ static void write_motd(void) {
     int desktop = (strcmp(g_runlevel, "desktop") == 0);
     char buf[640];
     snprintf(buf, sizeof(buf),
-        "\n  AETHER LINUX 2.2.0 \"Nova\"\n  ----------------------------\n"
+        "\n  AETHER LINUX 2.3.0 \"Orbit\"\n  ----------------------------\n"
         "  %s\n"
         "  aetherctl status      init control\n"
         "  aet list              installed packages\n"
@@ -725,7 +726,7 @@ static void reap_children(void) {
 
 int main(int argc, char **argv) {
     if (argc > 1 && (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0)) {
-        printf("aetherd 2.2.0 (Aether Linux init)\n");
+        printf("aetherd 2.3.0 (Aether Linux init)\n");
         return 0;
     }
     int is_pid1 = (getpid() == 1);
@@ -747,7 +748,7 @@ int main(int argc, char **argv) {
             _exit(0);
         }
         waitpid(-1, NULL, 0);
-        logmsg("aetherd: Aether Linux 2.2.0 'Nova' booting (kernel init)");
+        logmsg("aetherd: Aether Linux 2.3.0 'Orbit' booting (kernel init)");
     }
     if (is_pid1) { setup_persist(); setup_system_ro(); setup_home_perms(); grant_display_access(); selinux_init(); bl_init(); run_modules(); start_network(); }
 

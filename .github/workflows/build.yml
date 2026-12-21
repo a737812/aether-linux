@@ -66,14 +66,14 @@ jobs:
         run: bash scripts/ui-test.sh
 
       - name: QEMU smoke test (boot to Aurora Desktop + phone mode)
-        run: bash scripts/smoke-test.sh out/aether-linux-2.2.0-x86_64.iso
+        run: bash scripts/smoke-test.sh out/aether-linux-2.3.0-x86_64.iso
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: aether-linux-2.2.0-x86_64
+          name: aether-linux-2.3.0-x86_64
           path: |
-            out/aether-linux-2.2.0-x86_64.iso
+            out/aether-linux-2.3.0-x86_64.iso
             out/initrd.cpio.gz
             out/screens/desktop.png
             out/screens/mobile.png
@@ -96,11 +96,11 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --title "Aether Linux ${TAG}" \
-              --notes "Aether Linux 2.2.0 \"Nova\" — proot/container release. New: (1) Aurora Desktop VNC/RFB 3.8 server: with AURORA_VNC=1 the desktop runs with no framebuffer device and serves the screen on 127.0.0.1:5900 (AURORA_VNC_PORT) to any VNC client (AVNC, RealVNC, noVNC); pointer and keyboard events are fed back into the desktop. (2) Proot rootfs for Termux / Tiny Container: arm64 aether-proot-arm64.tar.xz and .tar.zst (rootfs.tar.zst) with /usr/bin/aether-proot entry; AGP socket falls back to /tmp/aurora.sock when /run is unwritable. (3) Termux one-click installer scripts/termux/install-aether.sh (downloads the rootfs, creates the `aether` command) + shell helper; TUR community package skeleton in termux/tur-package/aether-proot. Carried over: CJK glyphs, RSA-2048 repo signatures, lock password, JIT cache, Java/WASM transpilers, DRM/KMS, overlay persistence, multi-user login, Root Manager, modules, Phone edition, arm64, Android APK."
+              --notes "Aether Linux 2.3.0 \"Orbit\" — proot/container release. New: (1) Aurora Desktop VNC/RFB 3.8 server: with AURORA_VNC=1 the desktop runs with no framebuffer device and serves the screen on 127.0.0.1:5900 (AURORA_VNC_PORT) to any VNC client (AVNC, RealVNC, noVNC); pointer and keyboard events are fed back into the desktop. (2) Proot rootfs for Termux / Tiny Container: arm64 aether-proot-arm64.tar.xz and .tar.zst (rootfs.tar.zst) with /usr/bin/aether-proot entry; AGP socket falls back to /tmp/aurora.sock when /run is unwritable. (3) Termux one-click installer scripts/termux/install-aether.sh (downloads the rootfs, creates the `aether` command) + shell helper; TUR community package skeleton in termux/tur-package/aether-proot. Carried over: CJK glyphs, RSA-2048 repo signatures, lock password, JIT cache, Java/WASM transpilers, DRM/KMS, overlay persistence, multi-user login, Root Manager, modules, Phone edition, arm64, Android APK."
           fi
           # other workflows (android / arm64) may have created the release first — always upload
           gh release upload "$TAG" --clobber \
-            out/aether-linux-2.2.0-x86_64.iso \
+            out/aether-linux-2.3.0-x86_64.iso \
             out/screens/desktop.png \
             out/screens/mobile.png \
             out/screens/store-phone.png \

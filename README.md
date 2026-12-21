@@ -14,14 +14,14 @@
 
 | Desktop | Phone edition | Aether Store | Root Manager |
 |---|---|---|---|
-| ![desktop](https://github.com/a737812/aether-linux/releases/download/v2.2.0/desktop.png) | ![phone](https://github.com/a737812/aether-linux/releases/download/v2.2.0/mobile.png) | ![store](https://github.com/a737812/aether-linux/releases/download/v2.2.0/store-phone.png) | ![settings](https://github.com/a737812/aether-linux/releases/download/v2.2.0/settings-phone.png) |
+| ![desktop](https://github.com/a737812/aether-linux/releases/download/v2.3.0/desktop.png) | ![phone](https://github.com/a737812/aether-linux/releases/download/v2.3.0/mobile.png) | ![store](https://github.com/a737812/aether-linux/releases/download/v2.3.0/store-phone.png) | ![settings](https://github.com/a737812/aether-linux/releases/download/v2.3.0/settings-phone.png) |
 
 **60 秒体验**：
 
 ```bash
-qemu-system-x86_64 -m 512 -cdrom aether-linux-2.2.0-x86_64.iso
+qemu-system-x86_64 -m 512 -cdrom aether-linux-2.3.0-x86_64.iso
 # 带持久化盘（首次自动格式化 ext2）
-qemu-system-x86_64 -m 512 -cdrom aether-linux-2.2.0-x86_64.iso -drive file=aether.img,format=raw,if=virtio
+qemu-system-x86_64 -m 512 -cdrom aether-linux-2.3.0-x86_64.iso -drive file=aether.img,format=raw,if=virtio
 ```
 
 **为什么是 Aether**：没有预装广告 / 遥测 / 账号绑定 / 不可卸载应用；用户态每一层都是本仓库的 C 代码（约 1.5 万行）；
@@ -77,7 +77,7 @@ qemu-system-x86_64 -m 512 -cdrom aether-linux-2.2.0-x86_64.iso -drive file=aethe
 | AetherRT JIT | `avm` 首次运行把 `.abc` 现场用 `aot` 编译为原生 `.oat` 并缓存到 `/tmp/aether-jit` 后直接执行，之后复用缓存，失败回退解释器（`AETHER_JIT=0` 关闭） | 2.1.0 |
 | Java / WASM 转译 | `tools/java2a.py`（Java .class 子集：int、局部变量、分支、静态方法、`System.out.println/print`）与 `tools/wasm2a.py`（WASM 子集：i32 运算、局部变量、if/else/loop、调用、`env.print`）输出 Aether-C，由 `abcc` 编成 `.abc`；`tools/test_transpilers.sh` 自测 | 2.1.0 |
 | SELinux | 内核配置编入 SELinux LSM（`CONFIG_SECURITY_SELINUX=y` 等）；initramfs 尚无策略，运行时保持未激活 | 2.1.0 |
-| VNC / proot 容器 | `AURORA_VNC=1 aurora-desktop` 直接提供 VNC/RFB 3.8（无需 fb0/DRM），键鼠回传；arm64 **proot rootfs** `aether-proot-arm64.tar.xz/.tar.zst`（入口 `/usr/bin/aether-proot`）；Termux 一键脚本 `scripts/termux/install-aether.sh` 生成 `aether` 命令；TUR 社区仓库包骨架 `termux/tur-package/aether-proot`；基于开源小小容器的 Aether 专版（`rootfs.tar.zst` 自动安装） | 2.2.0 |
+| VNC / proot 容器 | `AURORA_VNC=1 aurora-desktop` 直接提供 VNC/RFB 3.8（无需 fb0/DRM），键鼠回传；arm64 **proot rootfs** `aether-proot-arm64.tar.xz/.tar.zst`（入口 `/usr/bin/aether-proot`）；Termux 一键脚本 `scripts/termux/install-aether.sh` 生成 `aether` 命令；TUR 社区仓库包骨架 `termux/tur-package/aether-proot`；基于开源小小容器的 Aether 专版（`rootfs.tar.zst` 自动安装） | 2.3.0 |
 | 应用商店 | Store 识别 `org.aether.*` 安装名（`hello` ↔ `org.aether.hello`），已安装显示 **Uninstall**，点一下即卸载 | 0.5.0 |
 | Android 应用 | `android/`（GitHub Actions 构建 APK） | 一个 APK 可启动 **Phone 手机版** 或 **Desktop 电脑版**界面，内置应用仓库（真实拉取索引 + sha256 校验 + 一键安装） |
 
@@ -109,7 +109,7 @@ aet install fib     # 远程拉包（sha256 校验 → AOT → 安装）
 git push  # 或 Actions 页面手动 Run workflow
 
 # 本地运行构建出的镜像（桌面版）
-qemu-system-x86_64 -m 512 -cdrom aether-linux-2.2.0-x86_64.iso
+qemu-system-x86_64 -m 512 -cdrom aether-linux-2.3.0-x86_64.iso
 
 # 手机版（或在 GRUB 菜单选择 "Phone mode"）
 qemu-system-x86_64 -m 512 -kernel out/vmlinuz -initrd out/initrd.cpio.gz \
@@ -147,4 +147,4 @@ scripts/    构建脚本（内核、busybox、tcc、rootfs、ISO、arm64）与�
 4. **系统区只读，用户包隔离**：`/system` 只读，`aet` 只能写 `/opt/aet`、`/var`、`/home`（SELinux 暂不启用，理由见 `docs/ROADMAP.md`）。
 5. **一切可复现**：全部在 GitHub Actions 从源码构建，产出 ISO、arm64 镜像、Android APK 与示例包。
 
-版本：**2.2.0 "Nova"** · 许可：Apache-2.0
+版本：**2.3.0 "Orbit"** · 许可：Apache-2.0

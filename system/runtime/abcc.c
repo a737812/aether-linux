@@ -181,7 +181,7 @@ static int func_idx(const char *name) {
 typedef struct { int brk[64]; int nbrk; int cont[64]; int ncont; } Loop;
 static Loop loops[32]; static int nloop;
 
-typedef struct { int gidx; int type; int32_t ival; char sval[256]; } GInit;
+typedef struct { int gidx; int type; int32_t ival; int alen; char sval[256]; } GInit;
 static GInit ginits[512]; static int nginits;
 
 /* ---------------- builtins ---------------- */
@@ -709,6 +709,23 @@ static void parse_global(int ty) {
     strncpy(name, cur()->text, 63); name[63] = 0;
     next();
     if (is_p("(")) die(line, "global variable cannot be a function");
+    if (is_p("[")) {
+        /* global array: int wmem[4096]; (int elements only) */
+        next();
+        if (cur()->kind != TK_NUM) die(line, "expected array size");
+        int alen = (int)cur()->val; next();
+        expect("]");
+        globals = (Global *)realloc(globals, sizeof(Global) * (size_t)(nglob + 1));
+        strcpy(globals[nglob].name, name);
+        globals[nglob].type = TY_INT;
+        globals[nglob].idx = nglob;
+        int gidx = nglob++;
+        GInit gi; memset(&gi, 0, sizeof(gi));
+        gi.gidx = gidx; gi.type = TY_INT; gi.alen = alen;
+        if (nginits < 512) ginits[nginits++] = gi;
+        expect(";");
+        return;
+    }
     globals = (Global *)realloc(globals, sizeof(Global) * (size_t)(nglob + 1));
     strcpy(globals[nglob].name, name);
     globals[nglob].type = ty;
@@ -747,7 +764,10 @@ static void build_init_function(void) {
     g_out = &funcs[fi];
     for (int i = 0; i < nginits; i++) {
         GInit *g = &ginits[i];
-        if (g->type == TY_INT) {
+        if (g->alen > 0) {
+            emit1(OP_PUSH); emit32((uint32_t)g->alen);
+            emit1(OP_NEWARR);
+        } else if (g->type == TY_INT) {
             emit1(OP_PUSH); emit32((uint32_t)g->ival);
         } else {
             emit1(OP_PUSHS); emit32(const_idx(g->sval));

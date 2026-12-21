@@ -95,6 +95,16 @@
 - [x] 锁屏：大时钟 + 日期 + 锁图标 + 点击/Enter 解锁；设置 → Navigation → Lock screen on boot（`desktop.conf` 的 `lock=1`）
 - [x] 对照 Android / 主流发行版盘点缺口并补上输入与锁屏两项（见 `docs/GAPS.md`）
 
+## 2.3.0 "Orbit"（当前）— SELinux / 运行时 / 转译器
+
+- [x] `aetherd` 内置 `selinux_init()`：启动时把 `/etc/selinux/policy` 载入 `/sys/fs/selinux/load`，默认 permissive，`selinux=enforcing` / `selinux=0` 切换（`rootfs/etc/selinux/policy.cil` 为最小 CIL 策略源草稿）
+- [ ] SELinux 编译产物 `policy` 尚未随 rootfs 发布（`secilc` 对 sidcontext 解析报错未解决；无策略时内核保持未激活）
+- [x] `abcc` / `avm` 支持**全局数组**（`int wmem[4096];`，`__init__` 中 `NEWARR` 初始化），数组下标读写对全局生效
+- [x] `wasm2a.py` 扩展：全局变量（global 段 + `global.get`/`global.set`）、线性内存（`i32.load` / `i32.store` / `load8` / `store8`，字寻址 4096 槽）、`select`（新增测试 `tools/tests/mem_global.wasm`）
+- [ ] 真机器码 JIT 后端尚未完成（仍为 `aot` 现场编译 + 缓存，`AETHER_JIT=0` 可关）
+- [ ] `java2a.py` 浮点 / 对象 / 字符串拼接尚未扩展
+- [x] 代码检查：修复 `aetherd.c` `boot_has` 前向声明导致的编译错误；清理 `-Wimplicit-function-declaration`
+
 ## 2.2.0 "Nova" — proot 与容器
 
 - [x] VNC/RFB 3.8 后端（含 Unix socket `AURORA_VNC_SOCK`）
@@ -130,7 +140,7 @@
 - [ ] `aurora-desktop` DRM/KMS 后端（去掉 fbdev 依赖）
 - [ ] 通知中心、音量面板、快速设置（当前亮度在设置内调）
 - [ ] 中文字体与中文界面（与「全英文点阵」偏好冲突，待确认后再做）
-- [ ] Android 应用执行真实 `.axp/.asp`
+- [ ] Android 应用执行真实 `.axp/.asp`（已决定不做，改由小小容器 / proot 真实运行）
 
 ## 0.4 "Cascade"
 
