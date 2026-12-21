@@ -45,10 +45,10 @@
           }).join('\n\n');
         }
         return {
-          'welcome.txt': 'Welcome to Aether Linux 2.2.0 "Nova".\n' +
+          'welcome.txt': 'Welcome to Aether Linux 2.4.0 "Pulsar".\n' +
             'This handheld runs the Aether runtime on top of Android.\n' +
             'Open the Repository app to install packages from the official or community sources.',
-          'aether-release': 'NAME="Aether Linux"\nVERSION="2.2.0"\nCODENAME="Nova"\nID=aether\nPRETTY_NAME="Aether Linux 2.2.0 (Nova)"',
+          'aether-release': 'NAME="Aether Linux"\nVERSION="2.4.0"\nCODENAME="Pulsar"\nID=aether\nPRETTY_NAME="Aether Linux 2.4.0 (Pulsar)"',
           'notes.txt': noteText || '(no notes yet - create one in the Notes app)'
         };
       }

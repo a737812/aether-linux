@@ -44,29 +44,29 @@
 
 <div class="wrap">
   <div class="shots">
-    <figure><img src="https://github.com/a737812/aether-linux/releases/download/v2.3.0/desktop.png" alt="Aurora Desktop"><figcaption>Desktop — Aurora Desktop on x86_64</figcaption></figure>
-    <figure><img src="https://github.com/a737812/aether-linux/releases/download/v2.3.0/mobile.png" alt="Phone edition"><figcaption>Phone edition — 3-button + gestures</figcaption></figure>
-    <figure><img src="https://github.com/a737812/aether-linux/releases/download/v2.3.0/store-phone.png" alt="Aether Store"><figcaption>Aether Store — Official / Community repos</figcaption></figure>
+    <figure><img src="https://github.com/a737812/aether-linux/releases/download/v2.4.0/desktop.png" alt="Aurora Desktop"><figcaption>Desktop — Aurora Desktop on x86_64</figcaption></figure>
+    <figure><img src="https://github.com/a737812/aether-linux/releases/download/v2.4.0/mobile.png" alt="Phone edition"><figcaption>Phone edition — 3-button + gestures</figcaption></figure>
+    <figure><img src="https://github.com/a737812/aether-linux/releases/download/v2.4.0/store-phone.png" alt="Aether Store"><figcaption>Aether Store — Official / Community repos</figcaption></figure>
   </div>
 
   <h2>What is inside</h2>
   <div class="grid">
     <div class="card"><h3>aetherd (PID 1)</h3><p>Own init: mounts, device setup, service supervision, runlevels, modules, soft reboot, Bootloader lock, Unix control socket + aetherctl.</p></div>
     <div class="card"><h3>aet package manager</h3><p>Two formats: <code>.asp</code> software packages and <code>.axp</code> app installers. Dependency resolution, local &amp; remote repos, sha256 verification, HTTPS with CA bundle, one-command upgrade.</p></div>
-    <div class="card"><h3>AetherRT</h3><p>ART-like runtime: own <code>.abc</code> bytecode, <code>abcc</code> compiler, <code>avm</code> interpreter and <code>aot</code> ahead-of-time compiler (abc → C → ELF).</p></div>
+    <div class="card"><h3>AetherRT + native JIT</h3><p>ART-like runtime: own <code>.abc</code> bytecode, <code>abcc</code> compiler, <code>avm</code> interpreter with a real <b>x86_64 machine-code JIT</b> (function-level native codegen + stack verifier + interpreter fallback), and <code>aot</code> ahead-of-time compiler (abc → C → ELF). Java &amp; WebAssembly transpilers included.</p></div>
     <div class="card"><h3>Aurora Desktop</h3><p>Compositor, window manager, panel, launcher with folders, Control Center, Settings, Store, GUI toolkit and permission dialogs.</p></div>
     <div class="card"><h3>Phone edition</h3><p>Portrait layout, status bar, 3-button nav + edge/gesture navigation, on-screen keyboard, lock screen, hidden package installer.</p></div>
-    <div class="card"><h3>Security model</h3><p>Per-app sandbox UIDs (10000+), first-launch permission dialogs, Root Manager (per-app root, modules), Bootloader lock with tamper wipe.</p></div>
+    <div class="card"><h3>Security model</h3><p>Per-app sandbox UIDs (10000+), first-launch permission dialogs, Root Manager (per-app root, modules), Bootloader lock with tamper wipe, SELinux LSM with loadable policy (permissive by default, enforcing via <code>selinux=enforcing</code>), RSA-2048 repo signatures.</p></div>
     <div class="card"><h3>Aether Browser</h3><p>Self-developed browser: address bar + search, back/forward/reload, HTML parser (headings, lists, links, images alt), bookmarks — no third-party engine.</p></div>
-    <div class="card"><h3>Multi-architecture</h3><p>x86_64 ISO, aarch64 Image + initrd, and an Android APK that boots Phone or Desktop edition inside Android.</p></div>
+    <div class="card"><h3>Multi-architecture</h3><p>x86_64 ISO, aarch64 Image + initrd, an Android APK that boots Phone or Desktop edition inside Android, plus arm64 proot rootfs for Termux and the Aether Tiny Container app (VNC desktop).</p></div>
   </div>
 
   <h2>Try it in 60 seconds</h2>
 <pre># x86_64 (QEMU)
-qemu-system-x86_64 -m 512 -cdrom aether-linux-2.3.0-x86_64.iso
+qemu-system-x86_64 -m 512 -cdrom aether-linux-2.4.0-x86_64.iso
 
 # persistent disk (auto-formatted ext2, keeps installs across reboots)
-qemu-system-x86_64 -m 512 -cdrom aether-linux-2.3.0-x86_64.iso \
+qemu-system-x86_64 -m 512 -cdrom aether-linux-2.4.0-x86_64.iso \
   -drive file=aether.img,format=raw,if=virtio
 
 # aarch64
@@ -83,6 +83,6 @@ qemu-system-aarch64 -M virt -cpu cortex-a57 -m 512 -nographic \
     fill only the good parts. See <a href="https://github.com/a737812/aether-linux/blob/main/docs/ROADMAP.md">docs/ROADMAP.md</a> and
     <a href="https://github.com/a737812/aether-linux/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> to join.</p></div>
 </div>
-<footer>Apache-2.0 · <a href="https://github.com/a737812/aether-linux">github.com/a737812/aether-linux</a></footer>
+<footer>Aether Linux 2.4.0 "Pulsar" · Apache-2.0 · <a href="https://github.com/a737812/aether-linux">github.com/a737812/aether-linux</a></footer>
 </body>
 </html>

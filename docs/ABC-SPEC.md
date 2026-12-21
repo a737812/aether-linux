@@ -149,9 +149,24 @@ int main() {
 ```
 app.a ──abcc──▶ app.abc ──aot──▶ app.c ──tcc──▶ app.oat (原生 ELF)
                    │
-                   └──avm run──▶ 解释执行
+                   └──avm run──▶ x86_64 机器码 JIT（默认，失败回退解释器）
 app.aba ──abcasm──▶ app.abc
 ```
+
+### 运行期 JIT（2.4.0）
+
+`avm` 内置 x86_64 机器码 JIT（`system/runtime/jit_x64.c`）。函数首次被调用时，
+其字节码被直接翻译为原生 x86_64 指令（`mmap` RW → 写入 → `mprotect` RX），之后
+直接以函数指针调用：
+
+- `r12` = 虚拟机上下文，`rbx` = 操作数栈深度，`r13` = 值栈，`r14` = 局部变量区
+- 栈操作、算术/位运算/比较/分支、`load/store`、`gload/gstore`、`push/pushs`、
+  `jmp/jz/jnz` 全部生成原生指令；`div/mod`、函数调用、原生内建、数组操作调用 C helper
+- 编译前做栈深度数据流校验（每个字节码位置栈深度一致且不越界），不通过或含非法
+  指令的函数回退解释器，保证生成代码内存安全
+- `AETHER_JIT=0` 关闭 JIT；`AETHER_JIT_DUMP=1` 可把生成代码导出到 `/tmp/jit-f*.bin`
+  以便 `objdump` 检查
+- 非 x86_64 架构（arm64）目前使用解释器；安装期 `aot` 通路保留
 
 AOT 输出代码把每条字节码翻译为对显式栈数组的操作，`calln` 直接内联为 `aetrt_native` 调用，函数间调用直接 C 调用，消除解释器的取指/分发开销。`.oat` 是标准 ELF 可执行文件，但命名沿用 ART 的 "oat" 概念。
 

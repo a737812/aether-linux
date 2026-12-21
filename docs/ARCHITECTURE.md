@@ -1,6 +1,6 @@
 # Aether Linux 架构设计
 
-版本 0.1.0 "Aurora"
+版本 2.4.0 "Pulsar"
 
 ## 1. 总览
 
@@ -11,7 +11,7 @@
 │           └── 已安装的 .axp 应用（原生 ELF 或 .abc 字节码→aot）     │
 ├──────────────────────────────────────────────────────────────────────┤
 │  应用运行时   AetherRT（类 ART）                                     │
-│           abcc(源码→abc) · abcasm · avm(解释器) · aot(abc→C→.oat)   │
+│           abcc(源码→abc) · abcasm · avm(解释器 + x86_64 机器码 JIT) · aot(abc→C→.oat)   │
 │           aetrt 运行时库（字符串/数组/IO/GUI 客户端）               │
 │           AGP：Aurora Graphics Protocol（/run/aurora.sock）          │
 ├──────────────────────────────────────────────────────────────────────┤
@@ -46,7 +46,7 @@
 | aetherctl | `/usr/bin/aetherctl` | 与控制 socket 通信 |
 | aet | `/usr/bin/aet` | `build / install / remove / list / info / search / repo` |
 | aetrt | 静态/共享编译进各程序 | `.abc` 程序的运行时库，同时是 AGP 客户端 |
-| avm | `/usr/bin/avm` | `avm run app.abc [args]` 字节码解释器 |
+| avm | `/usr/bin/avm` | `avm run app.abc [args]`：解释器 + 内置 x86_64 机器码 JIT（`system/runtime/jit_x64.c`），失败回退解释器，`AETHER_JIT=0` 关闭 |
 | aot | `/usr/bin/aot` | `aot app.abc -o app.oat`：abc→C→(tcc)→原生 ELF；`--emit-c` 只出 C |
 | abcc | `/usr/bin/abcc` | Aether-C 子集 → `.abc` |
 | abcasm | `/usr/bin/abcasm` | `.aba` 汇编 → `.abc` |
@@ -87,7 +87,9 @@
 7. QEMU 冒烟测试：启动 ISO，串口等待 `AURORA_READY`，monitor `screendump` 截图作为证据
 8. 上传 artifacts；打 tag 时创建 Release
 
-## 7. 0.1 边界与后续（详见 ROADMAP.md）
+## 7. 当前能力与边界（详见 ROADMAP.md / GAPS.md）
 
-- 0.1：内存运行（initramfs），无持久化；x86_64；英文界面；单用户自动登录。
-- 0.2+：持久化 overlay、中文界面/字体、更多内置应用、包签名（ed25519）、更多架构。
+- 启动与系统：x86_64 + arm64 内核 6.6 LTS、aetherd（服务监管/模块/软重启）、overlay 全盘持久化、DRM/KMS + VNC/RFB 3.8 远程显示、aurora-login 多用户、SELinux LSM + 可加载最小策略（默认 permissive）。
+- 运行时：AetherRT 字节码（`.abc`）、`abcc`（支持 `& | ^ << >> ~` 位运算）、`avm`（解释器 + x86_64 机器码 JIT）、`aot` 安装期翻译、Java/WASM → Aether-C 转译器。
+- 安全：每应用 UID 沙箱 + 权限弹窗、Root Manager、Bootloader 锁、RSA-2048 仓库签名。
+- 明确不做 / 跳过：硬件音频输出、Android APK 内直接运行真实 `.axp/.asp`（由 proot / 小小容器替代）。

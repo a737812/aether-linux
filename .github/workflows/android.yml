@@ -23,9 +23,9 @@ concurrency:
 
 env:
   APP_ID: com.aether.linux
-  VERSION_NAME: '2.3.0'
-  VERSION_CODE: '14'
-  APK_NAME: aether-android-2.3.0.apk
+  VERSION_NAME: '2.4.0'
+  VERSION_CODE: '15'
+  APK_NAME: aether-android-2.4.0.apk
   COMPILE_SDK: android-34
   BUILD_TOOLS_VERSION: '34.0.0'
   MIN_SDK: '21'
@@ -198,8 +198,8 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: aether-android-2.3.0
-          path: out/aether-android-2.3.0.apk
+          name: aether-android-2.4.0
+          path: out/aether-android-2.4.0.apk
           if-no-files-found: error
           retention-days: 30
 

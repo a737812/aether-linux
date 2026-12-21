@@ -14,14 +14,14 @@
 
 | Desktop | Phone edition | Aether Store | Root Manager |
 |---|---|---|---|
-| ![desktop](https://github.com/a737812/aether-linux/releases/download/v2.3.0/desktop.png) | ![phone](https://github.com/a737812/aether-linux/releases/download/v2.3.0/mobile.png) | ![store](https://github.com/a737812/aether-linux/releases/download/v2.3.0/store-phone.png) | ![settings](https://github.com/a737812/aether-linux/releases/download/v2.3.0/settings-phone.png) |
+| ![desktop](https://github.com/a737812/aether-linux/releases/download/v2.4.0/desktop.png) | ![phone](https://github.com/a737812/aether-linux/releases/download/v2.4.0/mobile.png) | ![store](https://github.com/a737812/aether-linux/releases/download/v2.4.0/store-phone.png) | ![settings](https://github.com/a737812/aether-linux/releases/download/v2.4.0/settings-phone.png) |
 
 **60 秒体验**：
 
 ```bash
-qemu-system-x86_64 -m 512 -cdrom aether-linux-2.3.0-x86_64.iso
+qemu-system-x86_64 -m 512 -cdrom aether-linux-2.4.0-x86_64.iso
 # 带持久化盘（首次自动格式化 ext2）
-qemu-system-x86_64 -m 512 -cdrom aether-linux-2.3.0-x86_64.iso -drive file=aether.img,format=raw,if=virtio
+qemu-system-x86_64 -m 512 -cdrom aether-linux-2.4.0-x86_64.iso -drive file=aether.img,format=raw,if=virtio
 ```
 
 **为什么是 Aether**：没有预装广告 / 遥测 / 账号绑定 / 不可卸载应用；用户态每一层都是本仓库的 C 代码（约 1.5 万行）；
@@ -74,10 +74,12 @@ qemu-system-x86_64 -m 512 -cdrom aether-linux-2.3.0-x86_64.iso -drive file=aethe
 | 中文字形 | 桌面文字渲染支持 UTF-8：ASCII 用 8×16 点阵，中文用生成的 16×16 点阵（`common/font16_cjk.h`，7459 个 GB2312 字符 + 常用标点，来源 Noto Sans CJK SC） | 2.1.0 |
 | 非对称签名 | `aet` 内置 RSA-2048（PKCS#1 v1.5 / SHA-256，自写 Montgomery 大数，无 OpenSSL 依赖）验签；`tools/sign_repo.py` 签名生成 512 位十六进制 `.sig`；`/etc/aether/repo.pub` 可替换公钥；旧 HMAC 签名兼容 | 2.1.0 |
 | 锁屏密码 | `aetherctl set-lockpass <pw>` / `clear-lockpass`；密码 SHA-256 存入 `desktop.conf` 的 `lock_pw`，锁屏显示圆点掩码 | 2.1.0 |
-| AetherRT JIT | `avm` 首次运行把 `.abc` 现场用 `aot` 编译为原生 `.oat` 并缓存到 `/tmp/aether-jit` 后直接执行，之后复用缓存，失败回退解释器（`AETHER_JIT=0` 关闭） | 2.1.0 |
-| Java / WASM 转译 | `tools/java2a.py`（Java .class 子集：int、局部变量、分支、静态方法、`System.out.println/print`）与 `tools/wasm2a.py`（WASM 子集：i32 运算、局部变量、if/else/loop、调用、`env.print`）输出 Aether-C，由 `abcc` 编成 `.abc`；`tools/test_transpilers.sh` 自测 | 2.1.0 |
-| SELinux | 内核配置编入 SELinux LSM（`CONFIG_SECURITY_SELINUX=y` 等）；initramfs 尚无策略，运行时保持未激活 | 2.1.0 |
-| VNC / proot 容器 | `AURORA_VNC=1 aurora-desktop` 直接提供 VNC/RFB 3.8（无需 fb0/DRM），键鼠回传；arm64 **proot rootfs** `aether-proot-arm64.tar.xz/.tar.zst`（入口 `/usr/bin/aether-proot`）；Termux 一键脚本 `scripts/termux/install-aether.sh` 生成 `aether` 命令；TUR 社区仓库包骨架 `termux/tur-package/aether-proot`；基于开源小小容器的 Aether 专版（`rootfs.tar.zst` 自动安装） | 2.3.0 |
+| AetherRT JIT（机器码） | `avm` 内置 **x86_64 机器码 JIT**（`system/runtime/jit_x64.c`）：函数首次调用时直接把 `.abc` 翻译为原生 x86_64 指令（mmap 可写→可执行）并调用；虚拟机状态放在 callee-saved 寄存器（r12 上下文/rbx 栈深/r13 栈/r14 局部变量），分支/循环/算术/位运算/比较/函数调用/数组全部原生执行，复杂操作调用 C helper；编译前做栈深度数据流校验保证生成代码内存安全；不支持或未通过校验的函数自动回退解释器；`AETHER_JIT=0` 关闭。安装期 `aot`（abc→C→tcc→`.oat`）仍保留；`tools/test_jit.sh` 逐项对比解释器与 JIT 输出 | 2.4.0 |
+| 字节码指令扩展 | 新增 `bxor`（0x19）/`shl`（0x1a）/`shr`（0x1b）三条指令，`avm`、JIT、`aot`、`abcasm` 同步支持；`abcc` 新增 `& | ^ << >> ~` 位运算语法与 C 优先级 | 2.4.0 |
+| Java 转译 | `tools/java2a.py` 扩展：float/double（1e-6 定点 helper + 小数十进制输出）、String 方法（length/equals/concat/toString）、StringBuilder（new/append/toString）、`invokedynamic` 字符串拼接（`makeConcat` / `makeConcatWithConstants` 配方解析）、自研类的对象模型（new/dup/构造器/getfield/putfield/实例方法/静态字段）、位运算、long、类型转换；`tools/tests/Features.java` 为完整用例 | 2.4.0 |
+| WASM 转译 | `tools/wasm2a.py` 扩展：真正按字节寻址的线性内存（1–4 页，8/16/32/64 位 load/store，含符号/零扩展）、data 段初始化、i32/i64 全局变量、i32/i64 算术/位运算/移位/循环移位/clz/ctz/popcnt/有符号与无符号比较与除余、select、block/loop/if-else/br/br_if（结构化标志位翻译，支持多级跳转）、`memory.size/grow`；新增测试 `mem_ops/globals_ops/if_else.wasm`（`tools/tests/gen_wasm.py` 生成） | 2.4.0 |
+| SELinux 策略 | 内核已编入 SELinux LSM；rootfs 内置可加载最小策略 `rootfs/etc/selinux/policy`（60 KB 二进制，版本 31；可读源码 `policy.conf`，按 Linux 6.6 `classmap.h` 生成 97 个 class 的权限表）；`aetherd` 启动时挂载 `selinuxfs` 并把策略写入 `/sys/fs/selinux/load`，默认 permissive，`selinux=enforcing` 强制、`selinux=0` 关闭；加载失败只记录日志不影响启动 | 2.4.0 |
+| VNC / proot 容器 | `AURORA_VNC=1 aurora-desktop` 直接提供 VNC/RFB 3.8（无需 fb0/DRM），键鼠回传；arm64 **proot rootfs** `aether-proot-arm64.tar.xz/.tar.zst`（入口 `/usr/bin/aether-proot`）；Termux 一键脚本 `scripts/termux/install-aether.sh` 生成 `aether` 命令；TUR 社区仓库包骨架 `termux/tur-package/aether-proot`；基于开源小小容器的 Aether 专版（`rootfs.tar.zst` 自动安装） | 2.4.0 |
 | 应用商店 | Store 识别 `org.aether.*` 安装名（`hello` ↔ `org.aether.hello`），已安装显示 **Uninstall**，点一下即卸载 | 0.5.0 |
 | Android 应用 | `android/`（GitHub Actions 构建 APK） | 一个 APK 可启动 **Phone 手机版** 或 **Desktop 电脑版**界面，内置应用仓库（真实拉取索引 + sha256 校验 + 一键安装） |
 
@@ -109,7 +111,7 @@ aet install fib     # 远程拉包（sha256 校验 → AOT → 安装）
 git push  # 或 Actions 页面手动 Run workflow
 
 # 本地运行构建出的镜像（桌面版）
-qemu-system-x86_64 -m 512 -cdrom aether-linux-2.3.0-x86_64.iso
+qemu-system-x86_64 -m 512 -cdrom aether-linux-2.4.0-x86_64.iso
 
 # 手机版（或在 GRUB 菜单选择 "Phone mode"）
 qemu-system-x86_64 -m 512 -kernel out/vmlinuz -initrd out/initrd.cpio.gz \
@@ -147,4 +149,4 @@ scripts/    构建脚本（内核、busybox、tcc、rootfs、ISO、arm64）与�
 4. **系统区只读，用户包隔离**：`/system` 只读，`aet` 只能写 `/opt/aet`、`/var`、`/home`（SELinux 暂不启用，理由见 `docs/ROADMAP.md`）。
 5. **一切可复现**：全部在 GitHub Actions 从源码构建，产出 ISO、arm64 镜像、Android APK 与示例包。
 
-版本：**2.3.0 "Orbit"** · 许可：Apache-2.0
+版本：**2.4.0 "Pulsar"** · 许可：Apache-2.0
