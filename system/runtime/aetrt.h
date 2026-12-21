@@ -39,7 +39,11 @@ enum {
     NAT_GUI_BUTTON = 30,     /* gui_button(fd,x,y,w,h,label)  - draw a widget button */
     NAT_GUI_CLICK_HIT = 31,  /* gui_click_hit(x,y,w,h)        - consume latest click if inside */
     NAT_PERM_REQ = 32,       /* request_permission(name)      - asks the desktop to prompt the user */
-    NAT_OPEN_FILE = 33       /* open_file(path)               - "open with" chooser in the desktop */
+    NAT_OPEN_FILE = 33,      /* open_file(path)               - "open with" chooser in the desktop */
+    NAT_GUI_INPUT = 34,      /* gui_input(fd,x,y,w,h,text)    - labelled text input field */
+    NAT_GUI_LIST = 35,       /* gui_list(fd,x,y,w,h,count)    - list container frame */
+    NAT_GUI_LIST_ITEM = 36,  /* gui_list_item(fd,x,y,w,h,sel,label) - list row (highlight if sel) */
+    NAT_GUI_INPUT_HIT = 37   /* gui_input_hit(x,y,w,h)        - consume latest click if inside */
 };
 
 /* runtime helpers used by AOT-generated C code */

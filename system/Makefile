@@ -5,7 +5,7 @@ BIN := $(BUILD)
 
 COMMON_UI := common/ui.c common/agp_client.c
 RUNTIME_SRC := runtime/avm.c runtime/abc.c runtime/aetrt.c runtime/agp_rt.c runtime/jit_x64.c runtime/jit_arm64.c
-APPS := aurora-term aurora-files aurora-store aurora-settings aurora-edit aurora-calc aurora-about aurora-installer aurora-bl aurora-root aurora-browser aurora-login aurora-logs
+APPS := aurora-term aurora-files aurora-store aurora-settings aurora-edit aurora-calc aurora-about aurora-installer aurora-bl aurora-root aurora-browser aurora-audio aurora-sysinstall aurora-login aurora-logs
 
 all: $(BIN)/aetherd $(BIN)/aetherctl $(BIN)/aet $(BIN)/avm $(BIN)/aot $(BIN)/abcc $(BIN)/abcasm \
      $(BIN)/aurora-desktop $(foreach a,$(APPS),$(BIN)/$(a))
@@ -50,8 +50,12 @@ $(BIN)/aurora-bl: aurora/aurora-bl.c $(COMMON_UI) common/ui.h common/agp.h | $(B
 	$(CC) $(CFLAGS) -o $@ aurora/aurora-bl.c $(COMMON_UI)
 $(BIN)/aurora-root: aurora/aurora-root.c $(COMMON_UI) common/ui.h common/agp.h | $(BIN)
 	$(CC) $(CFLAGS) -o $@ aurora/aurora-root.c $(COMMON_UI)
-$(BIN)/aurora-browser: aurora/aurora-browser.c $(COMMON_UI) common/ui.h common/agp.h | $(BIN)
-	$(CC) $(CFLAGS) -o $@ aurora/aurora-browser.c $(COMMON_UI)
+$(BIN)/aurora-sysinstall: aurora/aurora-sysinstall.c $(COMMON_UI) common/ui.h common/agp.h | $(BIN)
+	$(CC) $(CFLAGS) -o $@ aurora/aurora-sysinstall.c $(COMMON_UI)
+$(BIN)/aurora-audio: aurora/aurora-audio.c | $(BIN)
+	$(CC) $(CFLAGS) -o $@ aurora/aurora-audio.c -lm
+$(BIN)/aurora-browser: aurora/aurora-browser.c aurora/aurora-js.h aurora/aurora-img.h $(COMMON_UI) common/ui.h common/agp.h | $(BIN)
+	$(CC) $(CFLAGS) -o $@ aurora/aurora-browser.c $(COMMON_UI) -lm
 $(BIN)/aurora-login: aurora/aurora-login.c $(COMMON_UI) common/ui.h common/agp.h | $(BIN)
 	$(CC) $(CFLAGS) -o $@ aurora/aurora-login.c $(COMMON_UI)
 $(BIN)/aurora-logs: aurora/aurora-logs.c $(COMMON_UI) common/ui.h common/agp.h | $(BIN)

@@ -53,11 +53,12 @@ static JitFn *g_cache;
 static uint8_t *g_state;
 int64_t *jit_globals_ptr;
 
-static const unsigned char jit_native_argc[34] = {
+static const unsigned char jit_native_argc[38] = {
     1, 1, 1, 1, 2, 2, 0, 1, 0, 0,
     1, 1, 2, 0, 1, 1, 1, 3, 3, 1,
     6, 5, 1, 1, 1, 1, 1, 1, 6, 1,
-    6, 4, 1, 1
+    6, 4, 1, 1,
+    6, 6, 7, 4
 };
 
 /* ---- C helpers called from JIT code ---- */
@@ -72,7 +73,7 @@ static int64_t jit_do_call(JitCtx *ctx, uint32_t fidx, const int64_t *args) {
     return jit_call_func(fidx, args);
 }
 static int64_t jit_do_native(uint32_t idx, const int64_t *args) {
-    if (idx >= 34) return 0;
+    if (idx >= 38) return 0;
     return aetrt_native((int)idx, args, jit_native_argc[idx]);
 }
 
@@ -229,7 +230,7 @@ static JitFn compile_func(uint32_t fidx) {
         else if ((op == OP_GLOAD || op == OP_GSTORE) && rd_u32(c + pc + 1) >= g_p->nglob) ok = 0;
         else if ((op == OP_LOAD || op == OP_STORE) && rd_u16(c + pc + 1) >= JVM_LOCALS) ok = 0;
         else if (op == OP_CALL && rd_u32(c + pc + 1) >= g_p->nfunc) ok = 0;
-        else if (op == OP_CALLN && rd_u32(c + pc + 1) >= 34) ok = 0;
+        else if (op == OP_CALLN && rd_u32(c + pc + 1) >= 38) ok = 0;
         else if (op == OP_JMP || op == OP_JZ || op == OP_JNZ) {
             int64_t tgt = (int64_t)(pc + 5) + rd_i32(c + pc + 1);
             if (tgt < 0 || tgt > (int64_t)n || !is_bound[(uint32_t)tgt]) ok = 0;

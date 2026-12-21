@@ -154,6 +154,17 @@ static void pump_job(void) {
                 snprintf(status, sizeof(status), "%.120s", l ? l : "Updates available - press 'Install all updates'");
                 status_kind = 0;
             } else { snprintf(status, sizeof(status), "System is up to date"); status_kind = 1; }
+        } else if (job_kind == 3) {
+            snprintf(status, sizeof(status), "%s", ok ? "Network configuration applied" : "Network configuration failed (see /var/log/net.log)");
+            status_kind = ok ? 1 : 2;
+        } else if (job_kind == 5 || job_kind == 6) {
+            const char *l = strrchr(job_out, '\n');
+            if (l && l[1]) snprintf(status, sizeof(status), "%.150s", l + 1);
+            else snprintf(status, sizeof(status), "%.150s", ok ? (job_kind == 5 ? "A/B status ready" : "Rollback done") : "A/B operation failed");
+            status_kind = ok ? 1 : 2;
+        } else if (job_kind == 4) {
+            snprintf(status, sizeof(status), "%s", ok ? "Test tone played via ALSA" : "Audio failed (no ALSA playback device?)");
+            status_kind = ok ? 1 : 2;
         } else {
             snprintf(status, sizeof(status), "%s", ok ? "All updates installed" : "Update failed (see log)");
             status_kind = ok ? 1 : 2;
@@ -283,6 +294,8 @@ static void render_display(void) {
     ui_text(&ui, 46, vy + 45, UI_TEXT, "-");
     ui_fill(&ui, 96, vy + 38, 72, 30, 0x22305f);
     ui_text(&ui, 126, vy + 45, UI_TEXT, "+");
+    ui_fill(&ui, 180, vy + 38, 190, 30, 0x1b6e4a);
+    ui_text(&ui, 194, vy + 45, 0xffffff, "Play test sound");
     (void)H;
     draw_status();
 }
@@ -350,7 +363,7 @@ static void render_nav(void) {
 static void render_update(void) {
     int W = ui.w, H = ui.h;
     draw_header("System Update");
-    char ver[64] = "2.4.0";
+    char ver[64] = "2.5.0";
     first_line_of("/etc/aether/version", ver, sizeof(ver));
     char t[128];
     snprintf(t, sizeof(t), "Installed: %s", ver);
@@ -359,9 +372,13 @@ static void render_update(void) {
     ui_text(&ui, 30, 84, 0xffffff, "Check for updates");
     ui_fill(&ui, 16 + 232, 72, 220, 40, 0x1f6b46);
     ui_text(&ui, 16 + 246, 84, 0xffffff, "Install all updates");
-    ui_text(&ui, 16, 122, UI_MUTED, "Uses the official + community repositories configured in /etc/aether/repo.conf");
+    ui_fill(&ui, 16, 120, 190, 32, 0x24346e);
+    ui_text(&ui, 30, 128, UI_TEXT, "A/B status");
+    ui_fill(&ui, 216, 120, 190, 32, 0x5a3d1e);
+    ui_text(&ui, 230, 128, 0xffffff, "A/B rollback");
+    ui_text(&ui, 16, 160, UI_MUTED, "Uses the official + community repositories configured in /etc/aether/repo.conf");
     /* output log area */
-    int ly = 144, lh = H - 22 - 8 - ly;
+    int ly = 180, lh = H - 22 - 8 - ly;
     if (lh > 20) {
         ui_fill(&ui, 16, ly, W - 32, lh, 0x0b1026);
         ui_fill(&ui, 16, ly, 1, lh, 0x24346e);
@@ -396,7 +413,7 @@ static void render_about(void) {
     int W = ui.w, H = ui.h;
     draw_header("About");
     char buf[160];
-    char ver[64] = "2.4.0", kern[96] = "", host[64] = "aether";
+    char ver[64] = "2.5.0", kern[96] = "", host[64] = "aether";
     first_line_of("/etc/aether/version", ver, sizeof(ver));
     first_line_of("/proc/sys/kernel/osrelease", kern, sizeof(kern));
     first_line_of("/proc/sys/kernel/hostname", host, sizeof(host));
@@ -404,7 +421,7 @@ static void render_about(void) {
     snprintf(buf, sizeof(buf), "Aether Linux %s", ver); fit(16, y, UI_CYAN, buf, W - 32); y += 22;
     snprintf(buf, sizeof(buf), "Kernel: Linux %s", kern); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
     snprintf(buf, sizeof(buf), "Hostname: %s", host); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
-    snprintf(buf, sizeof(buf), "Desktop: Aurora Desktop 2.4.0 \"Pulsar\""); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
+    snprintf(buf, sizeof(buf), "Desktop: Aurora Desktop 2.5.0 \"Quasar\""); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
     snprintf(buf, sizeof(buf), "Runtime: AetherRT (.abc bytecode, avm + AOT .oat)"); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
     long up = 0;
     FILE *f = fopen("/proc/uptime", "r");
@@ -453,6 +470,7 @@ static void click_display(int x, int y) {
         if (y >= vy + 36 && y < vy + 72) {
             if (x >= 16 && x < 88) { set_volume(conf_get_int("volume", 10) - 1); return; }
             if (x >= 96 && x < 168) { set_volume(conf_get_int("volume", 10) + 1); return; }
+            if (x >= 180 && x < 370) { start_cmd(4, "aurora-audio beep 880 350", "Playing test tone ..."); return; }
         }
     }
     if (y >= ty - 8 && y <= ty + th + 8 && x >= tx && x <= tx + tw) {
@@ -562,27 +580,158 @@ static void net_info(char *ifname, size_t nsz, char *state, size_t ssz, char *gw
         fclose(f);
     }
 }
+/* ---------------- Network: DHCP / static IP / Wi-Fi editor ---------------- */
+#define NET_FIELDS 7
+static const char *net_keys[NET_FIELDS] = { "mode", "ip", "netmask", "gateway", "dns", "wifi_ssid", "wifi_psk" };
+static const char *net_labels[NET_FIELDS] = { "Mode", "IP address", "Netmask", "Gateway", "DNS", "Wi-Fi SSID", "Wi-Fi password" };
+static char net_vals[NET_FIELDS][80];
+static int net_loaded = 0;
+static int net_editing = -1;
+static char net_edit_buf[80];
+static const char *net_conf_path(void) {
+    const char *e = getenv("AETHER_NET_CONF");
+    return (e && *e) ? e : "/etc/aether/net.conf";
+}
+static void net_conf_load(void) {
+    if (net_loaded) return;
+    net_loaded = 1;
+    snprintf(net_vals[0], sizeof(net_vals[0]), "dhcp");
+    for (int i = 1; i < NET_FIELDS; i++) net_vals[i][0] = 0;
+    FILE *f = fopen(net_conf_path(), "r");
+    if (!f) return;
+    char line[256];
+    while (fgets(line, sizeof(line), f)) {
+        char *nl = strchr(line, '\n'); if (nl) *nl = 0;
+        char *eq = strchr(line, '='); if (!eq) continue;
+        *eq = 0;
+        for (int i = 0; i < NET_FIELDS; i++) {
+            if (strcmp(line, net_keys[i]) == 0) {
+                snprintf(net_vals[i], sizeof(net_vals[i]), "%s", eq + 1);
+                break;
+            }
+        }
+    }
+    fclose(f);
+    if (!net_vals[0][0]) snprintf(net_vals[0], sizeof(net_vals[0]), "dhcp");
+}
+static int net_conf_save(void) {
+    mkdir("/etc/aether", 0755);
+    FILE *f = fopen(net_conf_path(), "w");
+    if (!f) return -1;
+    for (int i = 0; i < NET_FIELDS; i++) fprintf(f, "%s=%s\n", net_keys[i], net_vals[i]);
+    fclose(f);
+    return 0;
+}
 static void render_network(void) {
-    int W = ui.w;
+    net_conf_load();
     draw_header("Network");
-    char ifn[32], st[32], gw[32];
+    int W = ui.w;
+    char ifn[32], st[32], gw[32], t[160];
     net_info(ifn, sizeof(ifn), st, sizeof(st), gw, sizeof(gw));
-    char t[128];
-    snprintf(t, sizeof(t), "Interface: %s", ifn);
-    ui_text(&ui, 16, 48, UI_TEXT, t);
-    snprintf(t, sizeof(t), "Link state: %s", st);
-    ui_text(&ui, 16, 72, strcmp(st, "up") == 0 ? UI_GREEN : UI_MUTED, t);
-    snprintf(t, sizeof(t), "Default gateway: %s", gw);
-    ui_text(&ui, 16, 96, UI_TEXT, t);
-    ui_text(&ui, 16, 124, UI_MUTED, "IP address is assigned by DHCP (udhcpc) at boot.");
-    ui_fill(&ui, 16, 152, 220, 40, UI_ACCENT);
-    ui_text(&ui, 30, 164, 0xffffff, "Renew DHCP lease");
-    (void)W;
+    snprintf(t, sizeof(t), "Interface: %s   Link: %s   Gateway: %s", ifn, st, gw);
+    fit(16, 46, strcmp(st, "up") == 0 ? UI_GREEN : UI_MUTED, t, W - 32);
+    snprintf(t, sizeof(t), "Mode: %s  (edit fields below, then Apply; static uses IP + gateway/DNS, Wi-Fi uses SSID/password)",
+             strcmp(net_vals[0], "static") == 0 ? "static IP" : "DHCP");
+    fit(16, 68, UI_MUTED, t, W - 32);
+    int fy = 96, bh = 34;
+    for (int i = 0; i < NET_FIELDS; i++) {
+        ui_text(&ui, 16, fy + 9, UI_MUTED, net_labels[i]);
+        int bx = 150, bw = W - 166;
+        int active = (net_editing == i);
+        ui_fill(&ui, bx, fy, bw, bh, active ? UI_SEL : 0x0b1026);
+        ui_rect(&ui, bx, fy, bw, bh, active ? UI_CYAN : 0x24346e);
+        char disp[128];
+        if (i == 6) {
+            /* mask password with bullets */
+            size_t l = strlen(net_editing == i ? net_edit_buf : net_vals[i]);
+            if (l > 40) l = 40;
+            for (size_t j = 0; j < l; j++) disp[j] = '*';
+            disp[l] = 0;
+            if (active) { disp[l] = '_'; disp[l + 1] = 0; }
+        } else if (active) {
+            snprintf(disp, sizeof(disp), "%s_", net_edit_buf);
+        } else {
+            snprintf(disp, sizeof(disp), "%s", net_vals[i]);
+        }
+        fit(bx + 10, fy + 9, UI_TEXT, disp, bw - 20);
+        fy += bh + 4;
+    }
+    int by = fy + 8, bw2 = (W - 44) / 3;
+    if (by + 40 < ui.h - 26) {
+        ui_fill(&ui, 16, by, bw2, 38, UI_ACCENT);
+        ui_text(&ui, 34, by + 11, 0xffffff, "Apply");
+        ui_fill(&ui, 28 + bw2, by, bw2, 38, 0x24346e);
+        ui_text(&ui, 46 + bw2, by + 11, UI_TEXT, "Use DHCP");
+        ui_fill(&ui, 40 + bw2 * 2, by, bw2, 38, 0x24346e);
+        ui_text(&ui, 58 + bw2 * 2, by + 11, UI_TEXT, "Save only");
+    }
     draw_status();
 }
 static void click_network(int x, int y) {
-    if (y >= 152 && y < 192 && x >= 16 && x < 236) {
-        start_cmd(3, "sh /etc/aether/net-start.sh", "Renewing DHCP lease ...");
+    net_conf_load();
+    int W = ui.w, fy = 96, bh = 34;
+    if (net_editing >= 0) {
+        /* commit current edit on clicking elsewhere */
+        snprintf(net_vals[net_editing], sizeof(net_vals[net_editing]), "%s", net_edit_buf);
+        net_editing = -1;
+    }
+    for (int i = 0; i < NET_FIELDS; i++) {
+        if (y >= fy && y < fy + bh && x >= 150 && x < W - 16) {
+            net_editing = i;
+            snprintf(net_edit_buf, sizeof(net_edit_buf), "%s", net_vals[i]);
+            snprintf(status, sizeof(status), "Editing %s — type, Enter to confirm, Esc to cancel", net_labels[i]);
+            status_kind = 0;
+            return;
+        }
+        fy += bh + 4;
+    }
+    int by = fy + 8, bw2 = (W - 44) / 3;
+    if (y >= by && y < by + 38) {
+        if (x >= 16 && x < 16 + bw2) {
+            if (strcmp(net_vals[0], "static") == 0 && !net_vals[1][0]) {
+                snprintf(status, sizeof(status), "Static mode needs an IP address"); status_kind = 2; return;
+            }
+            if (net_conf_save() == 0)
+                start_cmd(3, "sh /etc/aether/net-start.sh", "Applying network configuration ...");
+            else { snprintf(status, sizeof(status), "Cannot write %s", net_conf_path()); status_kind = 2; }
+            return;
+        }
+        if (x >= 28 + bw2 && x < 28 + bw2 * 2) {
+            snprintf(net_vals[0], sizeof(net_vals[0]), "dhcp");
+            for (int i = 1; i <= 4; i++) net_vals[i][0] = 0;
+            if (net_conf_save() == 0)
+                start_cmd(3, "sh /etc/aether/net-start.sh", "Switching to DHCP ...");
+            return;
+        }
+        if (x >= 40 + bw2 * 2 && x < 40 + bw2 * 3) {
+            if (net_conf_save() == 0) { snprintf(status, sizeof(status), "Saved %s", net_conf_path()); status_kind = 1; }
+            else { snprintf(status, sizeof(status), "Cannot write %s", net_conf_path()); status_kind = 2; }
+            return;
+        }
+    }
+}
+static void network_key(int k) {
+    if (net_editing < 0) return;
+    size_t l = strlen(net_edit_buf);
+    if (k == 13) { /* Enter: commit */
+        snprintf(net_vals[net_editing], sizeof(net_vals[net_editing]), "%s", net_edit_buf);
+        /* convenience: lowercase/normalise mode */
+        if (net_editing == 0 && strcmp(net_vals[0], "static") != 0 && strcmp(net_vals[0], "dhcp") != 0)
+            snprintf(net_vals[0], sizeof(net_vals[0]), "dhcp");
+        snprintf(status, sizeof(status), "%s set to %s", net_labels[net_editing],
+                 net_editing == 6 ? "********" : net_vals[net_editing]);
+        status_kind = 1;
+        net_editing = -1;
+        return;
+    }
+    if (k == AGP_KEY_ESC) { net_editing = -1; status[0] = 0; return; }
+    if (k == AGP_KEY_BACKSPACE || k == 127) {
+        if (l > 0) net_edit_buf[l - 1] = 0;
+        return;
+    }
+    if (k >= 32 && k < 127 && l < sizeof(net_edit_buf) - 1) {
+        net_edit_buf[l] = (char)k;
+        net_edit_buf[l + 1] = 0;
     }
 }
 static void click_update(int x, int y) {
@@ -595,6 +744,10 @@ static void click_update(int x, int y) {
             start_cmd(2, "aet upgrade --all", "Installing updates ...");
             return;
         }
+    }
+    if (y >= 120 && y < 152) {
+        if (x >= 16 && x < 206) { start_cmd(5, "aet ab status", "Reading A/B slots ..."); return; }
+        if (x >= 216 && x < 406) { start_cmd(6, "aet ab rollback", "Rolling back to the previous A/B slot ..."); return; }
     }
 }
 static void handle_click(int x, int y) {
@@ -636,7 +789,13 @@ int main(void) {
             if (ev.type == AGP_EV_RESIZE) { render(); continue; }
             if (ev.type == AGP_EV_KEY) {
                 int k = ev.v[0];
-                if (k == AGP_KEY_ESC) { if (page != PAGE_HOME) { page = PAGE_HOME; render(); } else break; }
+                if (page == PAGE_NETWORK && net_editing >= 0) {
+                    network_key(k);
+                } else if (k == AGP_KEY_ESC) {
+                    if (page != PAGE_HOME) { page = PAGE_HOME; render(); } else break;
+                } else if (page == PAGE_NETWORK) {
+                    network_key(k);
+                }
             } else if (ev.type == AGP_EV_MOUSE_DOWN) {
                 handle_click(ev.v[0], ev.v[1]);
             }

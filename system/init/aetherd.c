@@ -516,7 +516,7 @@ static void write_motd(void) {
     int desktop = (strcmp(g_runlevel, "desktop") == 0);
     char buf[640];
     snprintf(buf, sizeof(buf),
-        "\n  AETHER LINUX 2.3.0 \"Orbit\"\n  ----------------------------\n"
+        "\n  AETHER LINUX 2.5.0 \"Quasar\"\n  ----------------------------\n"
         "  %s\n"
         "  aetherctl status      init control\n"
         "  aet list              installed packages\n"
@@ -528,6 +528,19 @@ static void write_motd(void) {
         desktop ? "Reboot and pick the \"(shell)\" entry for a root shell." : "Run 'aetherctl runlevel desktop' to return to Aurora Desktop.");
     int f = open("/etc/motd", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (f >= 0) { ssize_t r = write(f, buf, strlen(buf)); (void)r; close(f); }
+}
+
+/* SELinux: request the domain the next execve() should run in.
+ * Writing to /proc/self/attr/exec is the kernel's setexeccon interface (no libselinux needed).
+ * Returns 0 on success, -1 silently when SELinux is disabled/not mounted. */
+static int selinux_setexeccon(const char *type) {
+    char ctx[128];
+    snprintf(ctx, sizeof(ctx), "system_u:system_r:%s:s0", type);
+    int fd = open("/proc/self/attr/exec", O_WRONLY);
+    if (fd < 0) return -1;
+    ssize_t n = write(fd, ctx, strlen(ctx));
+    close(fd);
+    return n == (ssize_t)strlen(ctx) ? 0 : -1;
 }
 
 static void start_desktop(void) {
@@ -549,6 +562,7 @@ static void start_desktop(void) {
         if (boot_has("aether.mobile=1")) setenv("AURORA_MOBILE", "1", 1);
         if (boot_has("aether.nav=buttons")) setenv("AURORA_NAV", "buttons", 1);
         else if (boot_has("aether.nav=gesture")) setenv("AURORA_NAV", "gesture", 1);
+        selinux_setexeccon("desktop_t");
         if (!boot_has("aether.nologin=1") && access("/usr/bin/aurora-login", X_OK) == 0)
             execl("/usr/bin/aurora-login", "aurora-login", (char *)NULL);
         execl("/usr/bin/aurora-desktop", "aurora-desktop", (char *)NULL);
@@ -576,6 +590,7 @@ static void start_shell(void) {
         setenv("USER", "root", 1);
         setenv("TERM", "linux", 1);
         setenv("LANG", "C.UTF-8", 1);
+        selinux_setexeccon("shell_t");
         execl("/bin/sh", "sh", "-l", (char *)NULL);
         _exit(127);
     }
@@ -736,9 +751,88 @@ static void reap_children(void) {
     }
 }
 
+/* ---------------- A/B online update slots ----------------
+ * Layout: /var/lib/aet/ab/{active, pending, bootcount, ok, slot_a/root, slot_b/root}
+ * aet(1) stages an update tarball into the inactive slot and sets `pending`.
+ * On boot we switch to the pending slot, apply its root tree over /, and bump
+ * bootcount.  Once userspace is up we mark ok=1 (bootcount=0).  If three boots
+ * happen without a successful mark (crash loop), we roll back to the other slot.
+ */
+static void ab_read(const char *name, char *out, size_t osz) {
+    out[0] = 0;
+    char p[128];
+    snprintf(p, sizeof(p), "/var/lib/aet/ab/%s", name);
+    FILE *f = fopen(p, "r");
+    if (!f) return;
+    if (fgets(out, (int)osz, f)) {
+        size_t l = strlen(out);
+        while (l > 0 && (out[l-1] == '\n' || out[l-1] == '\r')) out[--l] = 0;
+    }
+    fclose(f);
+}
+static void ab_write(const char *name, const char *val) {
+    mkdir_p("/var/lib/aet/ab", 0755);
+    char p[128];
+    snprintf(p, sizeof(p), "/var/lib/aet/ab/%s", name);
+    FILE *f = fopen(p, "w");
+    if (f) { fprintf(f, "%s\n", val); fclose(f); }
+}
+static int ab_slot_valid(const char *slot) {
+    char p[160];
+    snprintf(p, sizeof(p), "/var/lib/aet/ab/slot_%s/root", slot);
+    return access(p, R_OK | X_OK) == 0;
+}
+static void ab_overlay_slot(const char *slot) {
+    char cmd[320];
+    snprintf(cmd, sizeof(cmd), "cp -a /var/lib/aet/ab/slot_%s/root/. / 2>/dev/null", slot);
+    run_sh(cmd);
+    logmsg("aetherd: A/B applied slot_%s over /", slot);
+}
+static void ab_init(void) {
+    mkdir_p("/var/lib/aet/ab", 0755);
+    char active[8] = "", pending[8] = "", bc[16] = "", ok[8] = "";
+    ab_read("active", active, sizeof(active));
+    ab_read("pending", pending, sizeof(pending));
+    ab_read("bootcount", bc, sizeof(bc));
+    ab_read("ok", ok, sizeof(ok));
+    if (!active[0]) { ab_write("active", "a"); snprintf(active, sizeof(active), "a"); }
+    if (!bc[0]) { ab_write("bootcount", "0"); snprintf(bc, sizeof(bc), "0"); }
+    int count = atoi(bc);
+    if (pending[0] && strcmp(pending, active) != 0 && ab_slot_valid(pending)) {
+        logmsg("aetherd: A/B switching to staged slot_%s", pending);
+        ab_overlay_slot(pending);
+        ab_write("active", pending);
+        snprintf(active, sizeof(active), "%s", pending);
+        ab_write("pending", "");
+        ab_write("ok", "0");
+        ab_write("bootcount", "1");
+        return;
+    }
+    ab_write("pending", "");
+    if (strcmp(ok, "1") != 0) {
+        count++;
+        const char *other = strcmp(active, "a") == 0 ? "b" : "a";
+        if (count > 2 && ab_slot_valid(other)) {
+            logmsg("aetherd: A/B boot failed %d times -> rolling back to slot_%s", count, other);
+            ab_overlay_slot(other);
+            ab_write("active", other);
+            ab_write("ok", "1");
+            ab_write("bootcount", "0");
+            return;
+        }
+        char nb[16]; snprintf(nb, sizeof(nb), "%d", count);
+        ab_write("bootcount", nb);
+        logmsg("aetherd: A/B active slot_%s not yet confirmed (boot #%d)", active, count);
+    }
+}
+static void ab_mark_ok(void) {
+    if (getpid() != 1) return;
+    ab_write("ok", "1");
+    ab_write("bootcount", "0");
+}
 int main(int argc, char **argv) {
     if (argc > 1 && (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0)) {
-        printf("aetherd 2.3.0 (Aether Linux init)\n");
+        printf("aetherd 2.5.0 (Aether Linux init)\n");
         return 0;
     }
     int is_pid1 = (getpid() == 1);
@@ -760,9 +854,9 @@ int main(int argc, char **argv) {
             _exit(0);
         }
         waitpid(-1, NULL, 0);
-        logmsg("aetherd: Aether Linux 2.3.0 'Orbit' booting (kernel init)");
+        logmsg("aetherd: Aether Linux 2.5.0 'Quasar' booting (kernel init)");
     }
-    if (is_pid1) { setup_persist(); setup_system_ro(); setup_home_perms(); grant_display_access(); selinux_init(); bl_init(); run_modules(); start_network(); }
+    if (is_pid1) { setup_persist(); setup_system_ro(); setup_home_perms(); grant_display_access(); selinux_init(); ab_init(); bl_init(); run_modules(); start_network(); }
 
     detect_runlevel();
     logmsg("aetherd: runlevel=%s", g_runlevel);
@@ -772,6 +866,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < nsvc; i++) svcs[i].autostart = 1;
         start_services();
         start_runlevel();
+        ab_mark_ok();
     }
 
     while (!g_stop) {

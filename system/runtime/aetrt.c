@@ -288,6 +288,82 @@ int64_t aetrt_native(int idx, const int64_t *a, int argc) {
         }
         return 0;
     }
+    case NAT_GUI_INPUT: {
+        int fd = (int)a[0], x = (int)a[1], y = (int)a[2], w = (int)a[3], h = (int)a[4];
+        const char *txt = (const char *)(intptr_t)a[5];
+        RtGui *g = gui_find(fd);
+        if (!txt) txt = "";
+        if (g) {
+            if (x < 0) x = 0;
+            if (y < 0) y = 0;
+            if (x + w > g->w) w = g->w - x;
+            if (y + h > g->h) h = g->h - y;
+        }
+        if (w <= 0 || h <= 0) return 0;
+        agp_fill(fd, x, y, w, h, 0x0b1026);
+        agp_rect(fd, x, y, w, h, 0x5b8cff, 1);
+        {
+            int ty = y + (h - 16) / 2;
+            if (ty < y + 2) ty = y + 2;
+            char buf[256];
+            snprintf(buf, sizeof(buf), "%s", txt);
+            agp_text(fd, x + 8, ty, 0xe8ecff, buf);
+        }
+        return 1;
+    }
+    case NAT_GUI_LIST: {
+        int fd = (int)a[0], x = (int)a[1], y = (int)a[2], w = (int)a[3], h = (int)a[4];
+        int count = (int)a[5];
+        RtGui *g = gui_find(fd);
+        if (g) {
+            if (x < 0) x = 0;
+            if (y < 0) y = 0;
+            if (x + w > g->w) w = g->w - x;
+            if (y + h > g->h) h = g->h - y;
+        }
+        if (w <= 0 || h <= 0) return 0;
+        agp_fill(fd, x, y, w, h, 0x0e1430);
+        agp_rect(fd, x, y, w, h, 0x24346e, 1);
+        (void)count;
+        return 1;
+    }
+    case NAT_GUI_LIST_ITEM: {
+        int fd = (int)a[0], x = (int)a[1], y = (int)a[2], w = (int)a[3], h = (int)a[4];
+        int sel = (int)a[5];
+        const char *lbl = (const char *)(intptr_t)a[6];
+        RtGui *g = gui_find(fd);
+        if (!lbl) lbl = "";
+        if (g) {
+            if (x < 0) x = 0;
+            if (y < 0) y = 0;
+            if (x + w > g->w) w = g->w - x;
+            if (y + h > g->h) h = g->h - y;
+        }
+        if (w <= 0 || h <= 0) return 0;
+        if (sel) {
+            agp_fill(fd, x, y, w, h, 0x24346e);
+            agp_fill(fd, x, y, 3, h, 0x7df9ff);
+        } else {
+            agp_fill(fd, x, y, w, h, 0x121a36);
+        }
+        {
+            int ty = y + (h - 16) / 2;
+            if (ty < y + 2) ty = y + 2;
+            char buf[256];
+            snprintf(buf, sizeof(buf), "%s", lbl);
+            agp_text(fd, x + 10, ty, sel ? 0xffffff : 0xc9d2f5, buf);
+        }
+        return 1;
+    }
+    case NAT_GUI_INPUT_HIT: {
+        int64_t x = a[0], y = a[1], w = a[2], h = a[3];
+        if (!g_click_valid) return 0;
+        if (g_click_x >= x && g_click_x < x + w && g_click_y >= y && g_click_y < y + h) {
+            g_click_valid = 0;
+            return 1;
+        }
+        return 0;
+    }
     case NAT_PERM_REQ: {
         /* send AGP_PERM_REQ with the permission name on the first open window */
         const char *perm = (const char *)(intptr_t)a[0];

@@ -186,7 +186,7 @@ typedef struct { int gidx; int type; int32_t ival; int alen; char sval[256]; } G
 static GInit ginits[512]; static int nginits;
 
 /* ---------------- builtins ---------------- */
-typedef struct { const char *name; int native; int nargs; int ret; int at[6]; } Builtin;
+typedef struct { const char *name; int native; int nargs; int ret; int at[8]; } Builtin;
 static const Builtin builtins[] = {
     { "str_len",  NAT_STR_LEN,  1, TY_INT, {TY_STR} },
     { "str_eq",   NAT_STR_EQ,   2, TY_INT, {TY_STR, TY_STR} },
@@ -218,6 +218,10 @@ static const Builtin builtins[] = {
     { "request_permission", NAT_PERM_REQ, 1, TY_INT, {TY_STR} },
     { "open_file", NAT_OPEN_FILE, 1, TY_INT, {TY_STR} },
     { "exec_cmd", NAT_EXEC_CMD, 1, TY_INT, {TY_STR} },
+    { "gui_input", NAT_GUI_INPUT, 6, TY_INT, {TY_INT,TY_INT,TY_INT,TY_INT,TY_INT,TY_STR} },
+    { "gui_list", NAT_GUI_LIST, 6, TY_INT, {TY_INT,TY_INT,TY_INT,TY_INT,TY_INT,TY_INT} },
+    { "gui_list_item", NAT_GUI_LIST_ITEM, 7, TY_INT, {TY_INT,TY_INT,TY_INT,TY_INT,TY_INT,TY_INT,TY_STR} },
+    { "gui_input_hit", NAT_GUI_INPUT_HIT, 4, TY_INT, {TY_INT,TY_INT,TY_INT,TY_INT} },
     { NULL, 0, 0, 0, {0} }
 };
 

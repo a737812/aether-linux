@@ -2,9 +2,14 @@
  * A text/structural HTML browser for the Aurora Desktop:
  *  - address bar (type a URL or a search phrase), back / forward / reload
  *  - fetches pages with wget/curl, parses HTML (tags, entities, <a href>, headings,
- *    lists, <img alt>, skips <script>/<style>), wraps text to the window width
+ *    lists, <img>), wraps text to the window width
+ *  - CSS: tag rules from <style> + inline style= (color, background, text-align, font-weight)
+ *  - inline images: BMP / PPM / PNG decoded by aurora-img.h and drawn as colour cells
+ *  - JavaScript subset via aurora-js.h (vars, functions, if/while/for, document.write,
+ *    console.log, alert, external <script src>)
  *  - clickable links, scrolling with keys or by clicking the scrollbar
- * Limitations (by design, v1): no CSS layout, no inline images, no JavaScript.
+ * Limitations (by design): single-column text layout, no tables/flex/grid, JS has no
+ * DOM/objects/arrays (document.write output is appended at the end of the page).
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -14,13 +19,25 @@
 #include <fcntl.h>
 #include <sys/wait.h>
 #include "../common/ui.h"
+#include "aurora-js.h"
+#include "aurora-img.h"
 
 #define MAX_LINES 2000
 #define MAX_LINKS 128
 #define MAX_HIST 32
 #define LINE_CH 114
 
-typedef struct { char text[LINE_CH + 2]; int link; int heading; } VLine;
+typedef struct {
+    char text[LINE_CH + 2];
+    int link;
+    int heading;
+    unsigned int fg, bg;          /* CSS colours (0xRRGGBB) */
+    unsigned char has_fg, has_bg; /* set when explicitly styled */
+    unsigned char align;          /* 0 left, 1 center, 2 right */
+    unsigned char img;            /* image row: cells[] holds column colours */
+    unsigned char ncells;
+    unsigned int cells[96];
+} VLine;
 
 static Ui ui;
 static VLine lines[MAX_LINES];
@@ -44,6 +61,8 @@ static Field fields[16];
 static int nfields = 0;
 static int edit_field = -1;
 static unsigned int page_bg = 0x121a36u;
+static unsigned int g_fg = 0, g_bg = 0;
+static unsigned char g_has_fg = 0, g_has_bg = 0, g_align = 0;
 static char g_action[260];
 static int g_in_form = 0;
 static int nbmarks = 0;
@@ -222,10 +241,11 @@ static void flush_line(void) {
             snprintf(l->text, sizeof(l->text), "%s", g_line);
             l->link = g_line_link;
             l->heading = g_line_heading;
+            l->fg = g_fg; l->bg = g_bg; l->has_fg = g_has_fg; l->has_bg = g_has_bg; l->align = g_align;
         }
     } else if (nlines > 0 && lines[nlines - 1].text[0] != 0 && g_line_heading == 0 && g_line_link < 0) {
         /* blank line: at most one in a row */
-        if (nlines < MAX_LINES) { memset(&lines[nlines], 0, sizeof(VLine)); nlines++; }
+        if (nlines < MAX_LINES) { memset(&lines[nlines], 0, sizeof(VLine)); lines[nlines].bg = g_bg; lines[nlines].has_bg = g_has_bg; nlines++; }
     } else if (nlines == 0 && g_line_heading == 0) {
         /* leading blank collapsed */
     }
@@ -290,22 +310,147 @@ static char entity_decode(const char *at, int *consumed) {
 
 static unsigned int css_hex(const char *p) {
     while (*p && *p != '#') p++;
-    if (*p == '#') return (unsigned int)strtoul(p + 1, NULL, 16) & 0xffffffu;
+    if (*p == '#') {
+        char h[16]; int k = 0; p++;
+        while (*p && ((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f') || (*p >= 'A' && *p <= 'F')) && k < 12) h[k++] = *p++;
+        h[k] = 0;
+        if (k == 3) { char e[8]; snprintf(e, sizeof(e), "%c%c%c%c%c%c", h[0],h[0],h[1],h[1],h[2],h[2]); return (unsigned int)strtoul(e, NULL, 16) & 0xffffffu; }
+        return (unsigned int)strtoul(h, NULL, 16) & 0xffffffu;
+    }
     return 0;
 }
+static unsigned int css_named(const char *name) {
+    static const struct { const char *n; unsigned int c; } tab[] = {
+        { "black",0x000000 }, { "white",0xffffff }, { "red",0xff0000 }, { "green",0x008000 },
+        { "lime",0x00ff00 }, { "blue",0x0000ff }, { "yellow",0xffff00 }, { "orange",0xffa500 },
+        { "purple",0x800080 }, { "gray",0x808080 }, { "grey",0x808080 }, { "silver",0xc0c0c0 },
+        { "cyan",0x00ffff }, { "aqua",0x00ffff }, { "magenta",0xff00ff }, { "fuchsia",0xff00ff },
+        { "pink",0xffc0cb }, { "brown",0xa52a2a }, { "navy",0x000080 }, { "teal",0x008080 },
+        { "maroon",0x800000 }, { "olive",0x808000 }, { "gold",0xffd700 }, { "indigo",0x4b0082 },
+        { "violet",0xee82ee }, { "beige",0xf5f5dc }, { "crimson",0xdc143c }, { "tomato",0xff6347 },
+        { "skyblue",0x87ceeb }, { "lightblue",0xadd8e6 }, { "lightgreen",0x90ee90 }, { "darkred",0x8b0000 },
+        { "darkblue",0x00008b }, { "darkgreen",0x006400 }, { "whitesmoke",0xf5f5f5 }, { NULL,0 }
+    };
+    char low[24]; int k = 0;
+    while (name[k] && k < 23) { low[k] = (char)tolower((unsigned char)name[k]); k++; }
+    low[k] = 0;
+    for (int i = 0; tab[i].n; i++) if (strcmp(low, tab[i].n) == 0) return tab[i].c;
+    return 0;
+}
+static unsigned int css_color(const char *v) {
+    while (*v == ' ' || *v == ':' || *v == ';') v++;
+    if (*v == '#') return css_hex(v);
+    unsigned int n = css_named(v);
+    if (n) return n;
+    if (strncmp(v, "rgb(", 4) == 0) {
+        int r = atoi(v + 4); const char *c = strchr(v + 4, ','); int g = c ? atoi(c + 1) : 0;
+        c = c ? strchr(c + 1, ',') : NULL; int b = c ? atoi(c + 1) : 0;
+        return (((unsigned)r & 255) << 16) | (((unsigned)g & 255) << 8) | ((unsigned)b & 255);
+    }
+    return 0;
+}
+typedef struct { char tag[10]; unsigned int fg, bg; unsigned char has_fg, has_bg, align, bold; } CssRule;
+#define MAX_CSS_RULES 64
+static CssRule css_rules[MAX_CSS_RULES];
+static int ncss_rules = 0;
+static int css_ucolor(const char *v) { return v[0] == '#' || v[0] == 'r' ? (int)css_color(v) : (int)css_color(v); }
+static void css_apply_props(CssRule *r, const char *props) {
+    const char *p = props;
+    while (*p) {
+        while (*p == ' ' || *p == ';' || *p == '\n' || *p == '\t') p++;
+        const char *ks = p;
+        while (*p && *p != ':' && *p != ';') p++;
+        size_t kl = (size_t)(p - ks);
+        while (kl > 0 && ks[kl - 1] == ' ') kl--;
+        if (*p != ':') break;
+        p++;
+        while (*p == ' ') p++;
+        const char *vs = p;
+        while (*p && *p != ';' && *p != '}') p++;
+        size_t vl = (size_t)(p - vs);
+        while (vl > 0 && vs[vl - 1] == ' ') vl--;
+        char val[64]; if (vl > 63) vl = 63; memcpy(val, vs, vl); val[vl] = 0;
+        if ((kl == 5 && strncmp(ks, "color", 5) == 0) || (kl == 10 && strncmp(ks, "background", 10) == 0 && 0)) {
+            unsigned int c = (unsigned int)css_ucolor(val);
+            if (c) { r->fg = c; r->has_fg = 1; }
+        } else if (kl >= 10 && strncmp(ks, "background", 10) == 0) {
+            unsigned int c = (unsigned int)css_ucolor(val);
+            if (c) { r->bg = c; r->has_bg = 1; }
+        } else if (kl == 10 && strncmp(ks, "text-align", 10) == 0) {
+            if (val[0] == 'c') r->align = 1; else if (val[0] == 'r') r->align = 2; else r->align = 0;
+        } else if (kl == 11 && strncmp(ks, "font-weight", 11) == 0) {
+            r->bold = (val[0] == 'b' || (val[0] >= '6' && val[0] <= '9')) ? 1 : 0;
+        }
+        p++;
+    }
+}
 static void parse_css(const char *css) {
-    const char *b = strstr(css, "body");
-    if (!b) return;
-    const char *ob = strchr(b, '{');
-    const char *cb = ob ? strchr(ob, '}') : NULL;
-    if (!ob || !cb) return;
-    char block[256];
-    size_t n = (size_t)(cb - ob - 1);
-    if (n > 255) n = 255;
-    memcpy(block, ob + 1, n);
-    block[n] = 0;
-    const char *bg = strstr(block, "background");
-    if (bg) { unsigned int c = css_hex(bg); if (c) page_bg = c | 0xff000000u; }
+    const char *p = css;
+    while (*p && ncss_rules < MAX_CSS_RULES) {
+        while (*p == ' ' || *p == '\n' || *p == '\t') p++;
+        if (!*p || *p == '}') break;
+        const char *sel = p;
+        while (*p && *p != '{') p++;
+        if (!*p) break;
+        char sels[160]; size_t sl = (size_t)(p - sel);
+        if (sl > 159) sl = 159;
+        memcpy(sels, sel, sl); sels[sl] = 0;
+        p++;
+        const char *body = p;
+        while (*p && *p != '}') p++;
+        char props[512]; size_t bl = (size_t)(p - body);
+        if (bl > 511) bl = 511;
+        memcpy(props, body, bl); props[bl] = 0;
+        if (*p == '}') p++;
+        /* split selector list on commas */
+        char *sp = sels;
+        while (sp && *sp) {
+            char *comma = strchr(sp, ',');
+            if (comma) *comma = 0;
+            char *t = sp;
+            while (*t == ' ' || *t == '\n') t++;
+            char *te = t + strlen(t);
+            while (te > t && (te[-1] == ' ' || te[-1] == '\n' || te[-1] == '\t')) *--te = 0;
+            /* strip pseudo-classes (:hover, :link) -> base tag */
+            char *colon = strchr(t, ':');
+            if (colon) *colon = 0;
+            char tagn[10]; int k = 0;
+            while (*t && *t != '.' && *t != '#' && *t != ' ' && k < 9) tagn[k++] = (char)tolower((unsigned char)*t++);
+            tagn[k] = 0;
+            if (tagn[0] && ncss_rules < MAX_CSS_RULES) {
+                CssRule rule; memset(&rule, 0, sizeof(rule));
+                snprintf(rule.tag, sizeof(rule.tag), "%s", tagn);
+                css_apply_props(&rule, props);
+                css_rules[ncss_rules++] = rule;
+            }
+            sp = comma ? comma + 1 : NULL;
+            if (!sp) break;
+        }
+    }
+}
+static CssRule *css_find(const char *tag) {
+    CssRule *found = NULL;
+    for (int i = 0; i < ncss_rules; i++) if (strcmp(css_rules[i].tag, tag) == 0) found = &css_rules[i];
+    return found;
+}
+/* current inline style state (globals declared near page_bg) */
+typedef struct { unsigned int fg, bg; unsigned char has_fg, has_bg, align; } StyleSave;
+static StyleSave style_stack[16];
+static int style_sp = 0;
+static void style_push(void) {
+    if (style_sp < 16) { style_stack[style_sp].fg = g_fg; style_stack[style_sp].bg = g_bg; style_stack[style_sp].has_fg = g_has_fg; style_stack[style_sp].has_bg = g_has_bg; style_stack[style_sp].align = g_align; }
+    style_sp++;
+}
+static void style_pop(void) {
+    if (style_sp > 0) style_sp--;
+    if (style_sp < 16) { g_fg = style_stack[style_sp].fg; g_bg = style_stack[style_sp].bg; g_has_fg = style_stack[style_sp].has_fg; g_has_bg = style_stack[style_sp].has_bg; g_align = style_stack[style_sp].align; }
+}
+static void style_apply_tag(const char *name) {
+    CssRule *r = css_find(name);
+    if (!r) return;
+    if (r->has_fg) { g_fg = r->fg; g_has_fg = 1; }
+    if (r->has_bg) { g_bg = r->bg; g_has_bg = 1; }
+    if (r->align) g_align = r->align;
 }
 static void tag_attr(const char *p, const char *key, char *out, size_t osz) {
     out[0] = 0;
@@ -332,9 +477,15 @@ static void parse_html(const char *html, size_t len) {
     page_bg = 0x121a36u;
     g_action[0] = 0;
     g_in_form = 0;
-    static char cssbuf[512];
+    ncss_rules = 0;
+    g_fg = 0; g_bg = 0; g_has_fg = 0; g_has_bg = 0; g_align = 0; style_sp = 0;
+    static char cssbuf[4096];
     int csslen = 0;
     cssbuf[0] = 0;
+    static char jsbuf[8192];
+    int jslen = 0; jsbuf[0] = 0;
+    static char extjs[4][260];
+    int nextjs = 0;
     g_in_link = 0; g_cur_link[0] = 0; g_heading = 0; g_list_depth = 0;
     g_line_len = 0; g_line[0] = 0; g_line_link = -1; g_line_heading = 0; g_pending_space = 0;
     int in_title = 0, skip = 0;
@@ -372,16 +523,59 @@ static void parse_html(const char *html, size_t len) {
             }
             name[k] = 0;
             if (skip) {
-                if (closing && ((skip == 1 && strcmp(name, "script") == 0) || (skip == 2 && strcmp(name, "style") == 0))) {
+                if (closing && ((skip == 1 && strcmp(name, "script") == 0) || (skip == 2 && strcmp(name, "style") == 0) || (skip == 3 && strcmp(name, "noscript") == 0))) {
                     if (skip == 2) parse_css(cssbuf);
                     skip = 0;
                 }
                 continue;
             }
             if (!closing && (strcmp(name, "script") == 0 || strcmp(name, "style") == 0 || strcmp(name, "noscript") == 0)) {
-                skip = strcmp(name, "style") == 0 ? 2 : 1;
-                if (skip == 2) { csslen = 0; cssbuf[0] = 0; }
+                if (strcmp(name, "style") == 0) { skip = 2; csslen = 0; cssbuf[0] = 0; }
+                else if (strcmp(name, "script") == 0) {
+                    skip = 1;
+                    char srcv[220]; tag_attr(p, "src", srcv, sizeof(srcv));
+                    if (srcv[0] && nextjs < 4) { char abs[260]; resolve_href(cur_url, srcv, abs, sizeof(abs)); snprintf(extjs[nextjs++], 260, "%s", abs); }
+                } else skip = 3;
                 continue;
+            }
+            /* CSS: tag rules + inline style="..." */
+            {
+                static const char *styled[] = { "h1","h2","h3","h4","h5","h6","p","div","span","a","pre","code","blockquote","li","td","th","body","section","article","header","footer","nav","b","strong","i","em","u","small","caption","dt","dd", NULL };
+                int is_styled = 0;
+                for (int si = 0; styled[si]; si++) if (strcmp(name, styled[si]) == 0) { is_styled = 1; break; }
+                if (is_styled) {
+                    static const char *inlines[] = { "span","a","b","strong","i","em","u","small","code", NULL };
+                    int is_inline = 0;
+                    for (int ii = 0; inlines[ii]; ii++) if (strcmp(name, inlines[ii]) == 0) { is_inline = 1; break; }
+                    if (!closing) {
+                        unsigned int nf = g_fg, nb = g_bg;
+                        unsigned char nhf = g_has_fg, nhb = g_has_bg, na = g_align;
+                        CssRule *cr = css_find(name);
+                        if (cr) {
+                            if (cr->has_fg) { nf = cr->fg; nhf = 1; }
+                            if (cr->has_bg) { nb = cr->bg; nhb = 1; }
+                            if (cr->align) na = cr->align;
+                        }
+                        char stv[300]; tag_attr(p, "style", stv, sizeof(stv));
+                        if (stv[0]) {
+                            CssRule tmp; memset(&tmp, 0, sizeof(tmp));
+                            css_apply_props(&tmp, stv);
+                            if (tmp.has_fg) { nf = tmp.fg; nhf = 1; }
+                            if (tmp.has_bg) { nb = tmp.bg; nhb = 1; }
+                            if (tmp.align) na = tmp.align;
+                        }
+                        /* inline style change mid-line: flush the previous segment first */
+                        if (is_inline && g_line_len > 0 && (nf != g_fg || nb != g_bg || nhf != g_has_fg || nhb != g_has_bg))
+                            flush_line();
+                        style_push();
+                        g_fg = nf; g_bg = nb; g_has_fg = nhf; g_has_bg = nhb; g_align = na;
+                    } else {
+                        if ((strcmp(name, "p") == 0 || strncmp(name, "h", 1) == 0 || strcmp(name, "div") == 0 || strcmp(name, "pre") == 0 || strcmp(name, "blockquote") == 0 || strcmp(name, "li") == 0) && g_line_len > 0) put_nl();
+                        else if (is_inline && g_line_len > 0) flush_line();
+                        style_pop();
+                    }
+                }
+                if ((strcmp(name, "h1") == 0 || strcmp(name, "h2") == 0 || strcmp(name, "h3") == 0) && !closing) { /* keep */ }
             }
             if (strcmp(name, "title") == 0) { in_title = !closing; continue; }
             if (strcmp(name, "a") == 0) {
@@ -443,19 +637,57 @@ static void parse_html(const char *html, size_t len) {
                 continue;
             }
             if (strcmp(name, "img") == 0) {
-                char *ap = strstr(p, "alt=");
-                char alt[80] = "image";
-                if (ap) {
-                    char *q = ap + 4;
-                    if (*q == '"' || *q == '\'') {
-                        char quote = *q++;
-                        char *end = strchr(q, quote);
-                        if (end && end - q < 60) { memcpy(alt, q, (size_t)(end - q)); alt[end - q] = 0; }
+                char alt[80] = "image", srcv[240] = "";
+                tag_attr(p, "alt", alt, sizeof(alt));
+                tag_attr(p, "src", srcv, sizeof(srcv));
+                int shown = 0;
+                if (srcv[0]) {
+                    char abs[260], local[280];
+                    if (strncmp(srcv, "data:", 5) == 0) local[0] = 0;
+                    else {
+                        resolve_href(cur_url, srcv, abs, sizeof(abs));
+                        if (strncmp(abs, "file://", 7) == 0) snprintf(local, sizeof(local), "%s", abs + 7);
+                        else if (abs[0] == '/') snprintf(local, sizeof(local), "%s", abs);
+                        else { fetch_url(abs, local, sizeof(local)); }
+                    }
+                    AImg im;
+                    if (local[0] && aimg_load_file(local, &im) && im.w > 0 && im.h > 0) {
+                        if (g_line_len > 0) flush_line();
+                        int maxc = 88;
+                        int outw = im.w > maxc ? maxc : im.w;
+                        int outh = (int)((long)im.h * outw / im.w);
+                        int rows = (outh + 1) / 2;
+                        if (rows > 40) rows = 40;
+                        for (int ry = 0; ry < rows && nlines < MAX_LINES; ry++) {
+                            VLine *l = &lines[nlines++];
+                            memset(l, 0, sizeof(*l));
+                            l->img = 1;
+                            l->align = g_align;
+                            l->bg = g_bg; l->has_bg = g_has_bg;
+                            l->ncells = (unsigned char)outw;
+                            for (int cx = 0; cx < outw && cx < 96; cx++) {
+                                /* sample cell: 2 vertical source rows averaged, nearest horizontally */
+                                int sx = (int)((long)(cx * 2 + 1) * im.w / (outw * 2));
+                                int sy0 = (int)((double)(ry * 2) * im.h / (double)(rows * 2));
+                                int sy1 = (int)((double)(ry * 2 + 1) * im.h / (double)(rows * 2));
+                                if (sx >= im.w) sx = im.w - 1;
+                                if (sy0 >= im.h) sy0 = im.h - 1;
+                                if (sy1 >= im.h) sy1 = im.h - 1;
+                                unsigned char *a = im.rgb + ((size_t)sy0 * im.w + sx) * 3;
+                                unsigned char *b = im.rgb + ((size_t)sy1 * im.w + sx) * 3;
+                                unsigned int r = (a[0] + b[0]) / 2, g2 = (a[1] + b[1]) / 2, bl = (a[2] + b[2]) / 2;
+                                l->cells[cx] = 0xff000000u | (r << 16) | (g2 << 8) | bl;
+                            }
+                        }
+                        aimg_free(&im);
+                        shown = 1;
                     }
                 }
-                char ib[100];
-                snprintf(ib, sizeof(ib), "[%s]", alt);
-                put_text(ib);
+                if (!shown) {
+                    char ib[100];
+                    snprintf(ib, sizeof(ib), "[%s]", alt);
+                    put_text(ib);
+                }
                 continue;
             }
             if (strcmp(name, "body") == 0 && !closing) {
@@ -523,6 +755,7 @@ static void parse_html(const char *html, size_t len) {
         }
         if (skip) {
             if (skip == 2 && csslen < (int)sizeof(cssbuf) - 1) { cssbuf[csslen++] = c; cssbuf[csslen] = 0; }
+            else if (skip == 1 && jslen < (int)sizeof(jsbuf) - 2) { jsbuf[jslen++] = c; jsbuf[jslen] = 0; }
             i++;
             continue;
         }
@@ -569,6 +802,40 @@ static void parse_html(const char *html, size_t len) {
         memset(&lines[0], 0, sizeof(VLine));
         snprintf(lines[0].text, sizeof(lines[0].text), "(empty page or no readable text)");
         nlines = 1;
+    }
+
+    /* execute inline + external <script> blocks with the built-in JS subset engine */
+    if (jslen > 0 || nextjs > 0) {
+        static char jsout[4096], jsalert[160];
+        for (int ei = 0; ei < nextjs; ei++) {
+            char local[280];
+            if (fetch_url(extjs[ei], local, sizeof(local)) == 0) {
+                FILE *sf = fopen(local, "rb");
+                if (sf) {
+                    size_t room = sizeof(jsbuf) - 1 - (size_t)jslen;
+                    size_t got = fread(jsbuf + jslen, 1, room, sf);
+                    jslen += (int)got;
+                    jsbuf[jslen] = 0;
+                    fclose(sf);
+                }
+            }
+        }
+        if (jslen > 0) {
+            js_run(jsbuf, jsout, sizeof(jsout), jsalert, sizeof(jsalert));
+            if (jsalert[0]) snprintf(status, sizeof(status), "JS alert: %s", jsalert);
+            char *q = jsout;
+            while (*q && nlines < MAX_LINES) {
+                char *nl = strchr(q, '\n');
+                size_t ll = nl ? (size_t)(nl - q) : strlen(q);
+                char lbuf[256];
+                if (ll > sizeof(lbuf) - 1) ll = sizeof(lbuf) - 1;
+                memcpy(lbuf, q, ll); lbuf[ll] = 0;
+                put_nl();
+                put_text(lbuf);
+                put_nl();
+                q = nl ? nl + 1 : q + strlen(q);
+            }
+        }
     }
 }
 
@@ -649,14 +916,32 @@ static void render(void) {
     nhits = 0;
     for (int i = 0; i < vis && scroll_y + i < nlines; i++) {
         VLine *l = &lines[scroll_y + i];
-        if (!l->text[0]) continue;
         int y = ctop + i * 16;
+        if (l->img) {
+            if (l->has_bg) ui_fill(&ui, 0, y, W, 16, l->bg);
+            int tw = (int)l->ncells * 8;
+            int xo = 8;
+            if (l->align == 1) xo = (W - tw) / 2; else if (l->align == 2) xo = W - 16 - tw;
+            if (xo < 4) xo = 4;
+            for (int cx = 0; cx < l->ncells; cx++)
+                ui_fill(&ui, xo + cx * 8, y, 8, 16, l->cells[cx]);
+            continue;
+        }
+        if (!l->text[0]) {
+            if (l->has_bg) ui_fill(&ui, 0, y, W, 16, l->bg);
+            continue;
+        }
+        if (l->has_bg) ui_fill(&ui, 0, y - 1, W, 18, l->bg);
         unsigned int col = UI_TEXT;
         if (l->heading) col = UI_CYAN;
         else if (l->link <= -1000) col = 0x5ee39a;
         else if (l->link <= -2) col = 0xffb347;
         else if (l->link >= 0) col = 0x7fb8ff;
-        fit_at(8, y, col, l->text, W - 24);
+        if (l->has_fg) col = l->fg;
+        int tx = 8, tw2 = (int)strlen(l->text) * 8;
+        if (l->align == 1) tx = (W - tw2) / 2; else if (l->align == 2) tx = W - 16 - tw2;
+        if (tx < 6) tx = 6;
+        fit_at(tx, y, col, l->text, W - 24 - (tx - 8));
         if ((l->link >= 0 || l->link <= -2) && nhits < MAX_HITS) {
             int tw = (int)strlen(l->text) * 8;
             if (tw > W - 24) tw = W - 24;

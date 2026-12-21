@@ -708,6 +708,15 @@ static int app_perms(const char *pkg, char perms[][24], int max) {
     return n;
 }
 
+static void selinux_setexeccon(const char *type) {
+    char ctx[128];
+    snprintf(ctx, sizeof(ctx), "system_u:system_r:%s:s0", type);
+    int fd = open("/proc/self/attr/exec", O_WRONLY);
+    if (fd < 0) return;
+    ssize_t n = write(fd, ctx, strlen(ctx));
+    (void)n;
+    close(fd);
+}
 static void launch_raw(const char *exec, const char *pkg) {
     int uid = 0, rooted = 0;
     char apphome[180] = "/home/aether";
@@ -748,6 +757,7 @@ static void launch_raw(const char *exec, const char *pkg) {
             if (setgid(uid) != 0) fprintf(stderr, "aurora-desktop: setgid(%s=%d) failed\n", pkg, uid);
             if (setuid(uid) != 0) fprintf(stderr, "aurora-desktop: setuid(%s=%d) failed\n", pkg, uid);
         }
+        selinux_setexeccon("app_t");
         execl("/bin/sh", "sh", "-c", exec, (char *)NULL);
         _exit(127);
     }

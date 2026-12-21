@@ -20,7 +20,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 
-#define VERSION "2.4.0"
+#define VERSION "2.5.0"
 
 static const char *g_root = "";
 static char g_rootbuf[512];
@@ -1031,7 +1031,7 @@ static int cmd_init(int argc, char **argv) {
     char buf[1024], id[160];
     snprintf(id, sizeof(id), "org.example.%s", name);
     snprintf(buf, sizeof(buf),
-             "type=application\nid=%s\nname=%s\nversion=2.4.0\ndescription=%s demo app\n"
+             "type=application\nid=%s\nname=%s\nversion=2.5.0\ndescription=%s demo app\n"
              "mode=bytecode\nentry=code/app.abc\ncategory=Utility\npermissions=gui\n",
              id, name, name);
     if (write_file(p, buf, strlen(buf), 0644) < 0) { fprintf(stderr, "aet: cannot write %s\n", p); return 1; }
@@ -1069,15 +1069,136 @@ static int cmd_init(int argc, char **argv) {
     return 0;
 }
 
+/* ---------------- A/B online updates ----------------
+ * Slots live in /var/lib/aet/ab (override with AETHER_AB_DIR for testing):
+ *   active  = a|b      currently running slot
+ *   pending = a|b      staged slot applied on next boot by aetherd
+ *   slot_X/root/       staged rootfs tree
+ *   slot_X/manifest    version/sha256/source info
+ */
+static const char *ab_dir(void) {
+    const char *e = getenv("AETHER_AB_DIR");
+    return (e && *e) ? e : "/var/lib/aet/ab";
+}
+static void ab_path(char *out, size_t osz, const char *rel) {
+    snprintf(out, osz, "%s/%s", ab_dir(), rel);
+}
+static int ab_get(const char *name, char *out, size_t osz) {
+    out[0] = 0;
+    char p[400];
+    ab_path(p, sizeof(p), name);
+    FILE *f = fopen(p, "r");
+    if (!f) return 0;
+    if (fgets(out, (int)osz, f)) {
+        size_t l = strlen(out);
+        while (l > 0 && (out[l-1] == '\n' || out[l-1] == '\r')) out[--l] = 0;
+    }
+    fclose(f);
+    return 1;
+}
+static int ab_put(const char *name, const char *val) {
+    char p[400];
+    ab_path(p, sizeof(p), name);
+    mkdir_p(ab_dir());
+    FILE *f = fopen(p, "w");
+    if (!f) return -1;
+    fprintf(f, "%s\n", val);
+    fclose(f);
+    return 0;
+}
+static int ab_slot_exists(const char *slot) {
+    char rel[64], p[400];
+    snprintf(rel, sizeof(rel), "slot_%s/root", slot);
+    ab_path(p, sizeof(p), rel);
+    return access(p, R_OK | X_OK) == 0;
+}
+static int cmd_ab(int argc, char **argv) {
+    if (argc < 3 || strcmp(argv[2], "status") == 0) {
+        char active[8] = "", pending[8] = "", bc[16] = "", ok[8] = "";
+        ab_get("active", active, sizeof(active));
+        ab_get("pending", pending, sizeof(pending));
+        ab_get("bootcount", bc, sizeof(bc));
+        ab_get("ok", ok, sizeof(ok));
+        printf("A/B slots (%s):\n", ab_dir());
+        printf("  active slot     : %s%s\n", active[0] ? active : "a", active[0] ? "" : " (baseline)");
+        printf("  pending slot    : %s\n", pending[0] ? pending : "(none)");
+        printf("  confirmed (ok)  : %s\n", strcmp(ok, "1") == 0 ? "yes" : "no");
+        printf("  boot attempts   : %s\n", bc[0] ? bc : "0");
+        for (int i = 0; i < 2; i++) {
+            const char *sl = i == 0 ? "a" : "b";
+            char rel[64], mp[400];
+            snprintf(rel, sizeof(rel), "slot_%s/manifest", sl);
+            ab_path(mp, sizeof(mp), rel);
+            char man[200] = "";
+            FILE *f = fopen(mp, "r");
+            if (f) { if (fgets(man, sizeof(man), f)) { size_t l = strlen(man); while (l && (man[l-1] == '\n' || man[l-1] == '\r')) man[--l] = 0; } fclose(f); }
+            printf("  slot_%s          : %s%s\n", sl, ab_slot_exists(sl) ? "staged" : "empty", man[0] ? "" : "");
+            if (man[0]) printf("                    %s\n", man);
+        }
+        return 0;
+    }
+    if (strcmp(argv[2], "apply") == 0) {
+        if (argc < 4) { fprintf(stderr, "usage: aet ab apply <rootfs.tar[.xz|.zst]>\n"); return 2; }
+        const char *src = argv[3];
+        if (access(src, R_OK) != 0) { fprintf(stderr, "aet ab: cannot read %s\n", src); return 1; }
+        char active[8] = "";
+        ab_get("active", active, sizeof(active));
+        if (!active[0]) snprintf(active, sizeof(active), "a");
+        const char *target = strcmp(active, "a") == 0 ? "b" : "a";
+        char rel[96], root[400], rmet[400], cmd[1400];
+        snprintf(rel, sizeof(rel), "slot_%s/root", target);
+        ab_path(root, sizeof(root), rel);
+        snprintf(rel, sizeof(rel), "slot_%s", target);
+        ab_path(rmet, sizeof(rmet), rel);
+        snprintf(cmd, sizeof(cmd), "rm -rf '%s' && mkdir -p '%s'", root, root);
+        if (system(cmd) != 0) { fprintf(stderr, "aet ab: cannot prepare slot_%s\n", target); return 1; }
+        snprintf(cmd, sizeof(cmd), "tar -xf '%s' -C '%s' 2>/dev/null", src, root);
+        if (system(cmd) != 0) { fprintf(stderr, "aet ab: failed to extract %s\n", src); return 1; }
+        char man[96], mp[400], mc[1200];
+        snprintf(man, sizeof(man), "slot_%s/manifest", target);
+        ab_path(mp, sizeof(mp), man);
+        snprintf(mc, sizeof(mc), "sh -c \"printf 'staged=%s\\\\nsource=%s\\\\ndate=%%s\\\\n' \\$(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ) > '%s'\"", target, src, mp);
+        if (system(mc) != 0) ab_put(man, src);
+        ab_put("pending", target);
+        printf("aet ab: staged %s into slot_%s (pending) - reboot to switch\n", src, target);
+        return 0;
+    }
+    if (strcmp(argv[2], "rollback") == 0 || strcmp(argv[2], "switch") == 0) {
+        char active[8] = "";
+        ab_get("active", active, sizeof(active));
+        if (!active[0]) snprintf(active, sizeof(active), "a");
+        const char *other = strcmp(active, "a") == 0 ? "b" : "a";
+        if (!ab_slot_exists(other)) { fprintf(stderr, "aet ab: slot_%s has no staged system to switch to\n", other); return 1; }
+        if (argc >= 4 && strcmp(argv[2], "rollback") == 0 && strcmp(argv[3], "--reboot-only") == 0) {
+            ab_put("pending", other);
+            printf("aet ab: slot_%s queued for next boot (reboot to roll back)\n", other);
+            return 0;
+        }
+        char rel[96], root[400], cmd[600];
+        snprintf(rel, sizeof(rel), "slot_%s/root", other);
+        ab_path(root, sizeof(root), rel);
+        snprintf(cmd, sizeof(cmd), "cp -a '%s/.' / 2>/dev/null", root);
+        if (system(cmd) != 0) { fprintf(stderr, "aet ab: overlay failed\n"); return 1; }
+        ab_put("active", other);
+        ab_put("pending", "");
+        ab_put("ok", "1");
+        ab_put("bootcount", "0");
+        printf("aet ab: switched active slot to slot_%s and applied it over /\n", other);
+        return 0;
+    }
+    fprintf(stderr, "usage: aet ab <status|apply <tar>|switch|rollback [--reboot-only]>\n");
+    return 2;
+}
+
 int main(int argc, char **argv) {
     root();
     if (argc < 2) {
-        printf("aet %s — Aether Package Tool\nusage: aet <build|install|upgrade|remove|list|info|search|update|remote|repo|run|init|version> ...\n", VERSION);
+        printf("aet %s — Aether Package Tool\nusage: aet <build|install|upgrade|remove|list|info|search|update|remote|repo|run|init|ab|version> ...\n", VERSION);
         return 0;
     }
     const char *cmd = argv[1];
     if (strcmp(cmd, "version") == 0 || strcmp(cmd, "--version") == 0) {
-        printf("aet %s (Aether Linux 2.4.0 Pulsar)\n", VERSION);
+        printf("aet %s (Aether Linux 2.5.0 Quasar)\n", VERSION);
         return 0;
     }
     if (strcmp(cmd, "build") == 0) return cmd_build(argc, argv);
@@ -1143,6 +1264,7 @@ int main(int argc, char **argv) {
     if (strcmp(cmd, "init") == 0) return cmd_init(argc, argv);
     if (strcmp(cmd, "run") == 0) return cmd_run(argc, argv);
     if (strcmp(cmd, "sign") == 0) return cmd_sign(argc, argv);
+    if (strcmp(cmd, "ab") == 0) return cmd_ab(argc, argv);
     fprintf(stderr, "aet: unknown command '%s'\n", cmd);
     return 2;
 }

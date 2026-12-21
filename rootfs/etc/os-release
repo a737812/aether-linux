@@ -1,9 +1,9 @@
 NAME="Aether Linux"
 ID=aether
-VERSION_ID="2.4.0"
-VERSION="2.4.0 (Pulsar)"
+VERSION_ID="2.5.0"
+VERSION="2.5.0 (Quasar)"
 VERSION_CODENAME=pulsar
-PRETTY_NAME="Aether Linux 2.4.0 (Pulsar)"
+PRETTY_NAME="Aether Linux 2.5.0 (Quasar)"
 HOME_URL="https://github.com/a737812/aether-linux"
 SUPPORT_URL="https://github.com/a737812/aether-linux/issues"
 BUG_REPORT_URL="https://github.com/a737812/aether-linux/issues"
