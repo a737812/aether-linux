@@ -17,7 +17,7 @@
 #   FORCE=1 rebuild even if outputs exist   SMOKE_TIMEOUT=180
 #   SMOKE_NIC=1 attach a virtio-net-pci NIC   SMOKE_SCREENSHOT=1 best effort
 #   PREINSTALL=1 install the example .asp/.axp into the rootfs (via host aet)
-#   QEMU=qemu-system-aarch64   AETHER_VERSION=2.4.0
+#   QEMU=qemu-system-aarch64   AETHER_VERSION=2.5.0
 #
 # Host packages expected (see .github/workflows/arm64.yml):
 #   build-essential bison flex bc libssl-dev libelf-dev libncurses-dev cpio
@@ -41,7 +41,7 @@ SMOKE_NIC="${SMOKE_NIC:-1}"
 SMOKE_SCREENSHOT="${SMOKE_SCREENSHOT:-1}"
 PREINSTALL="${PREINSTALL:-1}"
 QEMU="${QEMU:-qemu-system-aarch64}"
-AETHER_VERSION="${AETHER_VERSION:-2.4.0}"
+AETHER_VERSION="${AETHER_VERSION:-2.5.0}"
 KFRAG="${KFRAG:-$ROOT/scripts/aether-arm64.config}"
 
 SYSROOT="${SYSROOT:-/usr/aarch64-linux-gnu}"
@@ -351,7 +351,7 @@ busybox_build() {
 # inside the image to turn .abc into .oat. aet's try_aot() returns silently when
 # /usr/bin/aot is absent, so bytecode apps still run under avm (interpreted).
 SYSTEM_TARGETS="aetherd aetherctl aet avm abcc abcasm aurora-desktop \
-aurora-term aurora-files aurora-store aurora-settings aurora-edit aurora-calc aurora-about aurora-installer aurora-bl aurora-root aurora-browser aurora-login aurora-logs"
+aurora-term aurora-files aurora-store aurora-settings aurora-edit aurora-calc aurora-about aurora-installer aurora-bl aurora-root aurora-browser aurora-audio aurora-sysinstall aurora-login aurora-logs"
 
 system_build() {
   stage "Aether userland (aarch64)"
@@ -434,10 +434,10 @@ packages_build() {
     echo "$1|$2|$3|$4|$5|$sum"
   }
   {
-    [ -f "$repo/hello.axp" ]          && idx_line hello application 2.4.0 "Hello from Aether bytecode (bytecode app)" hello.axp
-    [ -f "$repo/fib.axp" ]            && idx_line fib application 2.4.0 "Fibonacci numbers via AetherRT bytecode" fib.axp
-    [ -f "$repo/native-hello.axp" ]   && idx_line native-hello application 2.4.0 "Native ELF application with AGP window" native-hello.axp
-    [ -f "$repo/aether-welcome.asp" ] && idx_line aether-welcome software 2.4.0 "Aether Linux welcome command-line tool" aether-welcome.asp
+    [ -f "$repo/hello.axp" ]          && idx_line hello application 2.5.0 "Hello from Aether bytecode (bytecode app)" hello.axp
+    [ -f "$repo/fib.axp" ]            && idx_line fib application 2.5.0 "Fibonacci numbers via AetherRT bytecode" fib.axp
+    [ -f "$repo/native-hello.axp" ]   && idx_line native-hello application 2.5.0 "Native ELF application with AGP window" native-hello.axp
+    [ -f "$repo/aether-welcome.asp" ] && idx_line aether-welcome software 2.5.0 "Aether Linux welcome command-line tool" aether-welcome.asp
     true
   } > "$repo/index.txt"
   log "packages: $(ls "$repo" | tr '\n' ' ')"
@@ -500,9 +500,19 @@ usr/share/aether/common,usr/share/aether/repo,usr/share/aether/apps,usr/share/ap
   install -m 0755 "$OUT/bin/aetherd" "$RFS/sbin/aetherd"
   for b in aetherctl aet avm abcc abcasm aurora-desktop aurora-term aurora-files \
            aurora-store aurora-settings aurora-edit aurora-calc aurora-about \
-           aurora-installer aurora-bl aurora-root aurora-browser aurora-login aurora-logs; do
+           aurora-installer aurora-bl aurora-root aurora-browser aurora-audio aurora-sysinstall aurora-login aurora-logs; do
     [ -x "$OUT/bin/$b" ] && install -m 0755 "$OUT/bin/$b" "$RFS/usr/bin/$b"
   done
+  mkdir -p "$RFS/usr/share/applications" "$RFS/usr/share/aether"
+  install -m 0755 "$ROOT/scripts/aether-sysinstall.sh" "$RFS/usr/share/aether/sysinstall.sh"
+  cat > "$RFS/usr/share/applications/aurora-sysinstall.desktop" <<'DEOF'
+[Desktop Entry]
+Type=Application
+Name=System Installer
+Comment=Install Aether Linux to a disk (ext4 + copy rootfs + bootloader)
+Exec=/usr/bin/aurora-sysinstall
+Categories=System;
+DEOF
   ln -sf /sbin/aetherd "$RFS/sbin/init"          # replaces busybox init link
   # NB: -e follows the symlink, which is dangling on the host -> also accept -L
   [ -e "$RFS/sbin/init" ] || [ -L "$RFS/sbin/init" ] || die "/sbin/init missing"

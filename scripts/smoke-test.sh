@@ -6,7 +6,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${OUT:-$ROOT/out}"
-ISO="${1:-$OUT/aether-linux-2.4.0-x86_64.iso}"
+ISO="${1:-$OUT/aether-linux-2.5.0-x86_64.iso}"
 SHOTDIR="$OUT/screens"
 mkdir -p "$SHOTDIR"
 LOG1="$OUT/serial.log"

@@ -1,6 +1,20 @@
 # Aether Linux 路线图与发布记录
 
-> 当前版本：**2.4.0 "Pulsar"**。本文件按时间顺序记录每个版本**已完成**的内容与明确**不做 / 跳过**的事项。
+> 当前版本：**2.5.0 "Quasar"**。本文件按时间顺序记录每个版本**已完成**的内容与明确**不做 / 跳过**的事项。
+
+## 2.5.0 "Quasar" — 全架构 JIT · 浏览器引擎 · 安装器/A-B · 音频
+
+- [x] **ARM64 机器码 JIT**：新增 `system/runtime/jit_arm64.c`（AArch64 指令生成：x19=ctx/x20=sp/x21=st/x22=locals，48 字节栈帧，全部字节码 opcode 原生翻译，div/mod/数组/内建走 C helper；mmap RW→RX、`AETHER_JIT_DUMP`、栈深度静态校验）；`jit_x64.c` 改为 x86_64 专属、非 x86 由 arm64 或 stub 提供；`tools/test_jit_arm64.sh` 交叉编译静态 avm/abcc/abcasm 并在 `qemu-aarch64` 下对比解释器与 JIT，CI（arm64.yml）自动运行
+- [x] **x86_64 / arm64 架构对齐**：x86_64 rootfs 同样打包 `/usr/bin/aether-proot` + `.tiny.yaml` + `aether-proot-x86_64.tar.xz/.tar.zst`；`build.yml` 安装 zstd 并发布这两个资产；两个 CI 都跑 `test_new_features.sh`
+- [x] **更完整的 SELinux 策略**：`tools/gen_selinux_policy.py` 从 97 个 Linux 6.6 class 生成 6 域策略（`kernel_t` / `init_t` / `desktop_t` / `shell_t` / `app_t` / `unconfined_t`，policy 版本 31，~64 KB），`aetherd` 启动桌面/Shell 前写 `/proc/self/attr/exec` 自动切域，`aurora-desktop` 启动应用前切到 `app_t`；默认 permissive，`selinux=enforcing` 可强制
+- [x] **Aether Browser 引擎升级**：内置 JS 子集解释器（`aurora-js.h`：var/let/const、函数/递归/return、if/else、while、for(;;)、break/continue、算术比较逻辑字符串拼接、`document.write`、`console.log`、`alert`、`Math.*`/parseInt；`<script src>` 外链也执行）；内嵌图片解码（`aurora-img.h`：BMP 24/32、PPM P6、PNG 8-bit 灰度/RGB/RGBA，自带 inflate，图片按字符单元渲染成彩色像素块）；CSS 布局扩展（`body/h1..h6/p/div/span/a/pre/code/blockquote/li/td/th` 等标签规则 + `style="..."` 内联样式：`color`、`background[/-color]`、`text-align`、`font-weight`，支持 hex/命名色/rgb()）
+- [x] **设置：Wi-Fi / 静态 IP 图形化配置**：Network 页 7 个可编辑字段（mode/ip/netmask/gateway/dns/wifi_ssid/wifi_psk，ASCII 输入 + Enter 提交 + Esc 取消、密码掩码），Apply / Use DHCP / Save only 写入 `/etc/aether/net.conf`；`net-start.sh` 支持 static IPv4 + DNS、Wi-Fi（wpa_supplicant 优先，回退 `iw`）与 DHCP
+- [x] **GUI 控件库**：新增字节码原生 `gui_input`（NAT 34）、`gui_list`（35）、`gui_list_item`（36）、`gui_input_hit`（37），`avm`/`aot`/`jit_x64`/`jit_arm64` 同步 native_argc（38 项），`abcc` 内建表与 `Builtin.at[8]`
+- [x] **图形化系统安装器**：`aurora-sysinstall`（枚举 `/sys/block` 磁盘、二次确认防误删、实时日志）+ `scripts/aether-sysinstall.sh`（整盘 ext4/ext2、复制 rootfs、写 `/etc/aether/installed.conf`、尽力安装 extlinux/syslinux/grub 并拷贝内核）
+- [x] **A/B 在线自动更新**：`aet ab status|apply <tar>|switch|rollback [--reboot-only]`（双槽 `/var/lib/aet/ab/slot_{a,b}`）；`aetherd` 启动时应用 pending 槽、连续 3 次未确认自动回滚；设置 → System Update 增加 A/B status / A/B rollback 按钮
+- [x] **硬件音频输出**：内核配置新增 ALSA（`CONFIG_SOUND/SND/SND_PCM/SND_HDA_INTEL/USB_AUDIO`，arm64 另加 `SND_SOC/SIMPLE_CARD`）；`aurora-audio` 用原始 ALSA ioctl（无 libasound：INFO/HW_PARAMS/PREPARE/WRITEI_FRAMES/DRAIN，S16_LE 2ch 44100）播放正弦测试音，按 `desktop.conf` volume 0..15 缩放，设置 → Display 增加 Play test sound 按钮
+- [x] **测试**：`tools/test_new_features.sh`（GUI 控件 abcc+avm 解释器/JIT、浏览器 CSS/内联样式/PNG 解码/JS、网络与安装脚本 `sh -n`、/dev/snd 存在时真实 ALSA 播放）
+- [x] 文档与版本号统一升级到 **2.5.0 "Quasar"**
 
 ## 2.4.0 "Pulsar" — 安全策略 · 机器码 JIT · 转译器
 

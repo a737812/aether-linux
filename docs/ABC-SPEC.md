@@ -113,6 +113,12 @@ AetherRT 是 Aether Linux 的类 ART 运行时：应用以字节码 `.abc` 分�
 | 30 | `gui_button` | `(fd,x,y,w,h,label)` | 绘制标准控件按钮（深蓝底 + 青色高亮边 + 居中文字），自动裁剪到窗口内 |
 | 31 | `gui_click_hit` | `(x,y,w,h)` | 最近一次鼠标按下（`gui_poll` 返回 2）是否落在该矩形内；命中则消费这次点击并返回 1，可连续判断多个控件 |
 | 29 | `exec_cmd` | `(cmd) -> i64` | `system(cmd)` 返回状态（终端类应用用） |
+| 32 | `request_permission` | `(name) -> i64` | 向桌面请求权限（AGP_PERM_REQ） |
+| 33 | `open_file` | `(path) -> i64` | 桌面 "open with" 选择器 |
+| 34 | `gui_input` | `(fd,x,y,w,h,text)` | 文本输入框（深色底 + 强调边 + 文字），自动裁剪 |
+| 35 | `gui_list` | `(fd,x,y,w,h,count)` | 列表容器外框 |
+| 36 | `gui_list_item` | `(fd,x,y,w,h,selected,label)` | 列表行；选中时高亮底色 + 左侧青色指示条 |
+| 37 | `gui_input_hit` | `(x,y,w,h) -> i64` | 与 `gui_click_hit` 相同的输入框点击命中判定 |
 
 `gui_*` 通过 AGP 协议（见 DESKTOP.md）与桌面合成器通信；`aetrt.aetrt_native(idx, args, argc)` 统一分派，`avm` 与 AOT 生成的 `.oat` 共用同一份 `aetrt.c`。
 
@@ -124,7 +130,7 @@ AetherRT 是 Aether Linux 的类 ART 运行时：应用以字节码 `.abc` 分�
 - 类型：`int`、`string`、`int`（数组 `int a[10]` 仅函数内局部）
 - 语句：变量声明、赋值、`if / else`、`while`、`for (init; cond; step)`、`break`、`continue`、`return`、表达式语句
 - 表达式：`+ - * / %`、`== != < <= > >=`、`&& || !`、函数调用、下标、括号、字符串字面量；字符串 `+` 走 `str_concat`，`==` 走 `str_eq`
-- 内建函数：`print(x)`、`str_len`、`str_eq`、`read_line`、`time_ms`、`rand`、`sleep_ms`、`exit`、`file_read`、`file_write`、`to_int`、`to_str`、`str_sub`、`arg_count`、`arg_get`、`gui_open`、`gui_close`、`gui_fill`、`gui_text`、`gui_rect`、`gui_button`、`gui_click_hit`、`gui_flush`、`gui_poll`、`gui_evt_a`、`gui_evt_b`、`gui_width`、`gui_height`、`exec_cmd`
+- 内建函数：`print(x)`、`str_len`、`str_eq`、`read_line`、`time_ms`、`rand`、`sleep_ms`、`exit`、`file_read`、`file_write`、`to_int`、`to_str`、`str_sub`、`arg_count`、`arg_get`、`gui_open`、`gui_close`、`gui_fill`、`gui_text`、`gui_rect`、`gui_button`、`gui_click_hit`、`gui_input`、`gui_list`、`gui_list_item`、`gui_input_hit`、`gui_flush`、`gui_poll`、`gui_evt_a`、`gui_evt_b`、`gui_width`、`gui_height`、`exec_cmd`
 
 示例：
 
@@ -153,7 +159,7 @@ app.a ──abcc──▶ app.abc ──aot──▶ app.c ──tcc──▶ ap
 app.aba ──abcasm──▶ app.abc
 ```
 
-### 运行期 JIT（2.4.0）
+### 运行期 JIT（2.5.0）
 
 `avm` 内置 x86_64 机器码 JIT（`system/runtime/jit_x64.c`）。函数首次被调用时，
 其字节码被直接翻译为原生 x86_64 指令（`mmap` RW → 写入 → `mprotect` RX），之后

@@ -2,15 +2,15 @@
    Aether Linux for Android - core.js
    Utilities, persistent store, toasts, modal, SVG icon set and the
    wrapper around the Java side (window.Aether -> AT.bridge).
-   Aether Linux 2.4.0 "Pulsar" edition.
+   Aether Linux 2.5.0 "Quasar" edition.
    ===================================================================== */
 (function (root) {
   'use strict';
 
   var AT = root.AT = root.AT || {};
 
-  AT.VERSION = '2.4.0';
-  AT.CODENAME = 'Pulsar';
+  AT.VERSION = '2.5.0';
+  AT.CODENAME = 'Quasar';
   AT.BUILD = 3;
 
   // ------------------------------------------------- tiny ES5-safe polyfills

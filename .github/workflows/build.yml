@@ -54,6 +54,7 @@ jobs:
         run: |
           BIN=out/bin bash tools/test_jit.sh
           BIN=out/bin bash tools/test_transpilers.sh
+          bash tools/test_new_features.sh
 
       - name: Build example packages (.asp / .axp)
         run: bash scripts/build-packages.sh
@@ -71,14 +72,14 @@ jobs:
         run: bash scripts/ui-test.sh
 
       - name: QEMU smoke test (boot to Aurora Desktop + phone mode)
-        run: bash scripts/smoke-test.sh out/aether-linux-2.4.0-x86_64.iso
+        run: bash scripts/smoke-test.sh out/aether-linux-2.5.0-x86_64.iso
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: aether-linux-2.4.0-x86_64
+          name: aether-linux-2.5.0-x86_64
           path: |
-            out/aether-linux-2.4.0-x86_64.iso
+            out/aether-linux-2.5.0-x86_64.iso
             out/aether-proot-x86_64.tar.xz
             out/aether-proot-x86_64.tar.zst
             out/initrd.cpio.gz
@@ -103,11 +104,11 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --title "Aether Linux ${TAG}" \
-              --notes "Aether Linux 2.4.0 \"Pulsar\" — SELinux policy, native machine-code JIT, transpilers. New: (1) SELinux policy is loaded at boot: rootfs/etc/selinux/policy (minimal binary policy, v31, source policy.conf) is written to /sys/fs/selinux/load by aetherd after mounting selinuxfs; permissive by default, selinux=enforcing forces enforcing, selinux=0 disables. (2) Real x86_64 machine-code JIT inside avm (system/runtime/jit_x64.c): bytecode functions are compiled to native code on first call, with a stack-depth verifier and interpreter fallback; AETHER_JIT=0 disables; new bxor/shl/shr opcodes and abcc bitwise operators (& | ^ << >> ~). (3) Java transpiler: float/double via fixed-point helpers, String methods, StringBuilder, invokedynamic string concat, simple object classes, long/bitwise; WASM transpiler: byte-addressed linear memory + data segments, i32/i64 globals and full integer ops, structured block/loop/br. Carried over: VNC/RFB 3.8 backend, arm64 proot rootfs + Termux/TUR + Aether Tiny Container, CJK glyphs, RSA-2048 repo signatures, DRM/KMS, overlay persistence, multi-user login, Root Manager, Phone edition, Android APK."
+              --notes "Aether Linux 2.5.0 \"Quasar\" — dual-arch JIT, browser engine, installer/A-B OTA, audio. New: (1) ARM64 machine-code JIT (system/runtime/jit_arm64.c): full AArch64 codegen with stack verifier, C helpers, interpreter fallback; tools/test_jit_arm64.sh runs interpreter==JIT under qemu-aarch64 in CI; x86_64 rootfs now also ships .tiny.yaml + aether-proot + aether-proot-x86_64.tar.{xz,zst}. (2) SELinux 6-domain policy (kernel_t/init_t/desktop_t/shell_t/app_t/unconfined_t) generated from Linux 6.6 classes, aetherd switches child domains via /proc/self/attr/exec; permissive by default, selinux=enforcing to enforce. (3) Aether Browser: built-in JS subset engine (functions/loops/strings/document.write/console.log/alert/external scripts), inline BMP/PPM/PNG decoding with own inflate rendered as colour cells, CSS tag rules + inline style (color/background/text-align/font-weight). (4) Settings: editable Wi-Fi SSID/PSK + static IP/netmask/gateway/DNS saved to /etc/aether/net.conf; net-start.sh handles DHCP/static/Wi-Fi. (5) Bytecode GUI widgets gui_input/gui_list/gui_list_item/gui_input_hit (natives 34-37, all runtimes synced). (6) Graphical system installer aurora-sysinstall + sysinstall.sh; A/B online updates aet ab status/apply/switch/rollback with aetherd boot switch and auto-rollback. (7) Hardware audio output: ALSA/HDA/SoC kernel config + aurora-audio raw-ioctl player scaled by system volume, test tone in Settings. Carried over: x86_64 JIT, Java/WASM transpilers, VNC/RFB, arm64 proot + Termux/TUR + Aether Tiny Container, DRM/KMS, overlay persistence, RSA-2048 repo signatures, multi-user login, Phone edition, Android APK."
           fi
           # other workflows (android / arm64) may have created the release first — always upload
           gh release upload "$TAG" --clobber \
-            out/aether-linux-2.4.0-x86_64.iso \
+            out/aether-linux-2.5.0-x86_64.iso \
             out/aether-proot-x86_64.tar.xz \
             out/aether-proot-x86_64.tar.zst \
             out/screens/desktop.png \

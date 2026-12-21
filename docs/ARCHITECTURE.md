@@ -1,6 +1,6 @@
 # Aether Linux 架构设计
 
-版本 2.4.0 "Pulsar"
+版本 2.5.0 "Quasar"
 
 ## 1. 总览
 
@@ -93,3 +93,32 @@
 - 运行时：AetherRT 字节码（`.abc`）、`abcc`（支持 `& | ^ << >> ~` 位运算）、`avm`（解释器 + x86_64 机器码 JIT）、`aot` 安装期翻译、Java/WASM → Aether-C 转译器。
 - 安全：每应用 UID 沙箱 + 权限弹窗、Root Manager、Bootloader 锁、RSA-2048 仓库签名。
 - 明确不做 / 跳过：硬件音频输出、Android APK 内直接运行真实 `.axp/.asp`（由 proot / 小小容器替代）。
+
+
+## 2.5.0 "Quasar" additions
+
+- **Dual-architecture JIT**: `system/runtime/jit_x64.c` (x86_64) and `system/runtime/jit_arm64.c`
+  (AArch64, x19=ctx x20=sp x21=st x22=locals, 48-byte frame, C helpers for div/mod/array/native).
+  `tools/test_jit_arm64.sh` cross-compiles static `avm/abcc/abcasm` and compares interpreter vs JIT
+  under `qemu-aarch64`; both CI workflows run it.
+- **SELinux multi-domain policy**: `tools/gen_selinux_policy.py` + `tools/selinux_classes.json`
+  generate `rootfs/etc/selinux/policy.conf` (kernel_t/init_t/desktop_t/shell_t/app_t/unconfined_t;
+  policy version 31). `aetherd` calls `selinux_setexeccon()` (write `/proc/self/attr/exec`) before
+  exec'ing desktop (`desktop_t`), root shell (`shell_t`), and `aurora-desktop` labels spawned apps
+  `app_t`. Default permissive; `selinux=enforcing` enforces. File path labelling (file_contexts)
+  remains a planned userspace addition.
+- **Aurora Browser**: `aurora-js.h` (JS subset interpreter: variables, functions/recursion,
+  if/while/for, arithmetic/strings, document.write/console.log/alert, external `<script src>`),
+  `aurora-img.h` (BMP 24/32, PPM P6, PNG 8-bit gray/RGB/RGBA with built-in inflate) rendered as
+  coloured cell rows, and CSS tag rules + inline `style=` (color/background/text-align/font-weight).
+- **Settings**: Network page edits `/etc/aether/net.conf` (mode/ip/netmask/gateway/dns/wifi_ssid/
+  wifi_psk); `net-start.sh` supports DHCP, static IPv4+DNS, and Wi-Fi via wpa_supplicant/iw.
+  Display page has "Play test sound".
+- **GUI widget natives 34–37**: `gui_input`, `gui_list`, `gui_list_item`, `gui_input_hit`
+  (`native_argc[38]` in avm/aot/jit_x64/jit_arm64, `Builtin.at[8]` in abcc).
+- **Installer + A/B OTA**: `aurora-sysinstall` GUI + `scripts/aether-sysinstall.sh`; `aet ab`
+  commands + `aetherd` slot apply/rollback state machine in `/var/lib/aet/ab`.
+- **Hardware audio**: kernel config adds ALSA/HDA/SoC; `aurora-audio` drives `/dev/snd/pcmC*D*p`
+  with raw ALSA ioctls (no libasound), scaled by desktop.conf volume.
+- **Architecture parity**: x86_64 rootfs now also ships `/usr/bin/aether-proot`, `.tiny.yaml`,
+  and `aether-proot-x86_64.tar.xz/.tar.zst` published from `build.yml`.

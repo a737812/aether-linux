@@ -45,10 +45,10 @@
           }).join('\n\n');
         }
         return {
-          'welcome.txt': 'Welcome to Aether Linux 2.4.0 "Pulsar".\n' +
+          'welcome.txt': 'Welcome to Aether Linux 2.5.0 "Quasar".\n' +
             'This handheld runs the Aether runtime on top of Android.\n' +
             'Open the Repository app to install packages from the official or community sources.',
-          'aether-release': 'NAME="Aether Linux"\nVERSION="2.4.0"\nCODENAME="Pulsar"\nID=aether\nPRETTY_NAME="Aether Linux 2.4.0 (Pulsar)"',
+          'aether-release': 'NAME="Aether Linux"\nVERSION="2.5.0"\nCODENAME="Quasar"\nID=aether\nPRETTY_NAME="Aether Linux 2.5.0 (Quasar)"',
           'notes.txt': noteText || '(no notes yet - create one in the Notes app)'
         };
       }

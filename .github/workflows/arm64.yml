@@ -29,7 +29,7 @@ env:
   KVER: 6.6.63
   BBVER: 1.36.1
   ZLIBVER: 1.3.1
-  AETHER_VERSION: 2.4.0
+  AETHER_VERSION: 2.5.0
 
 jobs:
   build:
@@ -47,6 +47,9 @@ jobs:
 
       - name: ARM64 machine-code JIT self-test (interpreter == JIT under qemu-aarch64)
         run: bash tools/test_jit_arm64.sh
+
+      - name: v2.5 feature tests (GUI controls, browser CSS/img/JS, audio, network scripts)
+        run: bash tools/test_new_features.sh
 
       - name: Install cross toolchain and build dependencies
         run: |
@@ -141,7 +144,7 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --title "Aether Linux ${TAG}" \
-              --notes "Aether Linux 2.4.0 \"Pulsar\" — arm64 (aarch64) build: Linux 6.6 LTS Image + initrd.cpio.gz, static busybox, aetherd/aet/avm/abcc/Aurora Desktop cross built for arm64, arm64 proot rootfs (aether-proot-arm64.tar.xz/.tar.zst), QEMU serial boot log. Includes SELinux policy loading, x86_64 machine-code JIT (arm64 uses the interpreter), and extended Java/WASM transpilers. Boot: qemu-system-aarch64 -M virt -cpu cortex-a57 -m 512 -nographic -kernel Image -initrd initrd.cpio.gz -append \"console=ttyAMA0,115200 rdinit=/sbin/init\" -device virtio-gpu-pci" \
+              --notes "Aether Linux 2.5.0 \"Quasar\" — arm64 (aarch64) build: Linux 6.6 LTS Image + initrd.cpio.gz, static busybox, aetherd/aet/avm/abcc/Aurora Desktop cross built for arm64, arm64 proot rootfs (aether-proot-arm64.tar.xz/.tar.zst), QEMU serial boot log. Includes native ARM64 machine-code JIT (jit_arm64.c, verified interpreter==JIT under qemu-aarch64 in CI), 6-domain SELinux policy, Aether Browser CSS/image/JS engines, GUI input/list widgets, graphical installer + A/B OTA, ALSA audio output, and extended Java/WASM transpilers. Boot: qemu-system-aarch64 -M virt -cpu cortex-a57 -m 512 -nographic -kernel Image -initrd initrd.cpio.gz -append \"console=ttyAMA0,115200 rdinit=/sbin/init\" -device virtio-gpu-pci" \
               || true
           fi
           shopt -s nullglob
