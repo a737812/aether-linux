@@ -702,6 +702,7 @@ export HOME="${HOME:-/home/aether}"
 export USER="${USER:-aether}"
 export AURORA_VNC=1
 export AURORA_VNC_PORT="${AURORA_VNC_PORT:-5900}"
+if [ -n "${TINY_VNC_SOCK:-}" ]; then export AURORA_VNC_SOCK="$TINY_VNC_SOCK"; fi
 export AURORA_W="${AURORA_W:-800}"
 export AURORA_H="${AURORA_H:-600}"
 mkdir -p /run /tmp /var/log /var/lib/aet 2>/dev/null || true
@@ -710,6 +711,10 @@ echo "Aether Linux (proot) — Aurora Desktop VNC on 127.0.0.1:${AURORA_VNC_PORT
 exec /usr/bin/aurora-desktop
 PEOF
   chmod 0755 "$RFS/usr/bin/aether-proot"
+  cat > "$RFS/.tiny.yaml" <<'TEOF'
+name: Aether Linux
+boot_command: /usr/bin/aether-proot
+TEOF
   ln -sf /usr/bin/aether-proot "$RFS/usr/bin/aether-start"
   rm -f "$OUT/aether-proot-arm64.tar.xz" "$OUT/aether-proot-arm64.tar.zst"
   tar -C "$RFS" --exclude=./proc --exclude=./sys --exclude=./dev -cf - . | xz -T0 -6 > "$OUT/aether-proot-arm64.tar.xz"

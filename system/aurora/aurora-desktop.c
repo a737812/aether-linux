@@ -2368,13 +2368,33 @@ static int vnc_listen = -1, vnc_client = -1, vnc_state = 0;
 static unsigned char vnc_in[4096];
 static int vnc_inlen = 0;
 static void vnc_start(void) {
-    int port = 5900;
-    const char *pe = getenv("AURORA_VNC_PORT");
-    if (pe && *pe) port = atoi(pe);
+    const char *us = getenv("AURORA_VNC_SOCK");
+    vnc_listen = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (vnc_listen < 0) return;
+    if (us && *us) {
+        /* unix-socket VNC endpoint (Tiny Container: filesDir/tmp/.tiny.vnc) */
+        struct sockaddr_un ua;
+        memset(&ua, 0, sizeof(ua));
+        ua.sun_family = AF_UNIX;
+        strncpy(ua.sun_path, us, sizeof(ua.sun_path) - 1);
+        unlink(us);
+        if (bind(vnc_listen, (struct sockaddr *)&ua, sizeof(ua)) < 0 || listen(vnc_listen, 2) < 0) {
+            close(vnc_listen);
+            vnc_listen = -1;
+            return;
+        }
+        chmod(us, 0666);
+        fprintf(stderr, "aurora-desktop: VNC server on unix:%s (%dx%d)\n", us, SW, SH);
+        return;
+    }
+    close(vnc_listen);
     vnc_listen = socket(AF_INET, SOCK_STREAM, 0);
     if (vnc_listen < 0) return;
     int one = 1;
     setsockopt(vnc_listen, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    int port = 5900;
+    const char *pe = getenv("AURORA_VNC_PORT");
+    if (pe && *pe) port = atoi(pe);
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;
