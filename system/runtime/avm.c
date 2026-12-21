@@ -3,6 +3,7 @@
  */
 #include "abc.h"
 #include "aetrt.h"
+#include "jit.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -106,6 +107,9 @@ static int64_t vm_call(uint32_t fidx, const int64_t *args) {
         case OP_BAND: if (sp < 2) goto bad; { int64_t b = st[--sp]; st[sp - 1] &= b; } break;
         case OP_BOR: if (sp < 2) goto bad; { int64_t b = st[--sp]; st[sp - 1] |= b; } break;
         case OP_BNOT: if (sp < 1) goto bad; st[sp - 1] = ~st[sp - 1]; break;
+        case OP_BXOR: if (sp < 2) goto bad; { int64_t b = st[--sp]; st[sp - 1] ^= b; } break;
+        case OP_SHL: if (sp < 2) goto bad; { int64_t b = st[--sp]; st[sp - 1] = (int64_t)((uint64_t)st[sp - 1] << ((uint64_t)b & 63)); } break;
+        case OP_SHR: if (sp < 2) goto bad; { int64_t b = st[--sp]; st[sp - 1] = st[sp - 1] >> ((uint64_t)b & 63); } break;
         case OP_EQ: if (sp < 2) goto bad; { int64_t b = st[--sp]; st[sp - 1] = (st[sp - 1] == b); } break;
         case OP_NE: if (sp < 2) goto bad; { int64_t b = st[--sp]; st[sp - 1] = (st[sp - 1] != b); } break;
         case OP_LT: if (sp < 2) goto bad; { int64_t b = st[--sp]; st[sp - 1] = (st[sp - 1] < b); } break;
@@ -214,7 +218,7 @@ static const char *opnames[0x60] = {
     [OP_NOP]="nop", [OP_PUSH]="push", [OP_PUSHS]="pushs", [OP_LOAD]="load", [OP_STORE]="store",
     [OP_GLOAD]="gload", [OP_GSTORE]="gstore", [OP_POP]="pop", [OP_DUP]="dup",
     [OP_ADD]="add", [OP_SUB]="sub", [OP_MUL]="mul", [OP_DIV]="div", [OP_MOD]="mod", [OP_NEG]="neg",
-    [OP_BAND]="band", [OP_BOR]="bor", [OP_BNOT]="bnot",
+    [OP_BAND]="band", [OP_BOR]="bor", [OP_BNOT]="bnot", [OP_BXOR]="bxor", [OP_SHL]="shl", [OP_SHR]="shr",
     [OP_EQ]="eq", [OP_NE]="ne", [OP_LT]="lt", [OP_LE]="le", [OP_GT]="gt", [OP_GE]="ge", [OP_LNOT]="lnot",
     [OP_JMP]="jmp", [OP_JZ]="jz", [OP_JNZ]="jnz", [OP_CALL]="call", [OP_CALLN]="calln", [OP_RET]="ret",
     [OP_NEWARR]="newarr", [OP_ALOAD]="aload", [OP_ASTORE]="astore", [OP_ALEN]="alen", [OP_HALT]="halt"
@@ -244,49 +248,12 @@ static void disasm(AbcProgram *p) {
     }
 }
 
-/* JIT: on first run, translate the .abc to a native .oat on the spot (aot) and
- * execute it; later runs reuse the cached ELF. Falls back to the interpreter when
- * aot is unavailable or fails. Disable with AETHER_JIT=0. */
-static void jit_try_exec(const char *abcpath, int argc, char **argv, int argi) {
-    const char *jit = getenv("AETHER_JIT");
-    if (jit && strcmp(jit, "0") == 0) return;
-    const char *aotbin = getenv("AETHER_AOT_BIN");
-    if (!aotbin || !*aotbin) aotbin = "/usr/bin/aot";
-    if (access(aotbin, X_OK) != 0) return;
-    struct stat st;
-    if (stat(abcpath, &st) != 0) return;
-    unsigned h = 2166136261u;
-    for (const char *p = abcpath; *p; p++) { h ^= (unsigned char)*p; h *= 16777619u; }
-    h ^= (unsigned)(st.st_size & 0xffffffff); h *= 16777619u;
-    h ^= (unsigned)(st.st_mtime & 0xffffffff); h *= 16777619u;
-    const char *cd = getenv("AETHER_JIT_DIR");
-    if (!cd || !*cd) cd = "/tmp/aether-jit";
-    char dir[256], oat[320], tmp[340];
-    snprintf(dir, sizeof(dir), "%s", cd);
-    mkdir(dir, 0777);
-    snprintf(oat, sizeof(oat), "%s/%08x.oat", dir, h);
-    if (access(oat, X_OK) != 0) {
-        snprintf(tmp, sizeof(tmp), "%s/%08x.tmp", dir, h);
-        unlink(tmp);
-        pid_t pid = fork();
-        if (pid == 0) {
-            int dn = open("/dev/null", O_WRONLY);
-            if (dn >= 0) { dup2(dn, 1); dup2(dn, 2); }
-            execl(aotbin, "aot", abcpath, "-o", tmp, (char *)NULL);
-            _exit(127);
-        }
-        int stt = 0;
-        waitpid(pid, &stt, 0);
-        if (stt != 0 || access(tmp, X_OK) != 0) { unlink(tmp); return; }
-        rename(tmp, oat);
-    }
-    int n = argc - argi;
-    char **nargv = (char **)calloc((size_t)n + 2, sizeof(char *));
-    if (!nargv) return;
-    nargv[0] = oat;
-    for (int i = 1; i < n; i++) nargv[i] = argv[argi + i];
-    nargv[n] = NULL;
-    execv(oat, nargv);
+/* Interpreter fallback used by the JIT for functions it cannot compile (and for
+ * non-x86_64 builds). The old "fork /usr/bin/aot and exec the cached ELF" flow is
+ * gone: x86_64 programs are translated to machine code in-process by jit_x64.c.
+ * Disable the JIT with AETHER_JIT=0. */
+static int64_t interp_call(uint32_t fidx, const int64_t *args) {
+    return vm_call(fidx, args);
 }
 
 int main(int argc, char **argv) {
@@ -302,12 +269,13 @@ int main(int argc, char **argv) {
         fprintf(stderr, "usage: avm run <app.abc> [args...]\n");
         return 2;
     }
-    if (!dis) jit_try_exec(argv[argi], argc, argv, argi);
     if (abc_load(argv[argi], &g_prog) < 0) return 1;
     if (dis) { disasm(&g_prog); return 0; }
     g_globals = (int64_t *)calloc(g_prog.nglob ? g_prog.nglob : 1, sizeof(int64_t));
     aetrt_init(argc - argi, argv + argi);
-    int64_t r = vm_call(g_prog.entry, NULL);
+    jit_set_interp(interp_call);
+    int64_t r = 0;
+    if (!jit_run(&g_prog, g_globals, g_prog.entry, &r)) r = vm_call(g_prog.entry, NULL);
     fflush(stdout);
     return (int)(r & 0xff);
 }

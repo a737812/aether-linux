@@ -174,7 +174,6 @@ static int folder_mcnt = 0;
 static void folders_load(void);
 static void folders_save(void);
 static void build_tiles(void);
-static void tile_rect(int i, int *x, int *y, int *w, int *h);
 static void draw_folder_view(unsigned int *s);
 static int folder_click(int x, int y);
 static void merge_folder(int a_tile, int b_tile);
@@ -869,7 +868,6 @@ static void build_tiles(void) {
         tiles[ntiles].kind = 1; tiles[ntiles].app = -1; tiles[ntiles].folder = k; ntiles++;
     }
 }
-static void tile_rect(int i, int *x, int *y, int *w, int *h) { launcher_tile_rect(i, x, y, w, h); }
 static int tile_at(int px, int py) {
     for (int i = 0; i < ntiles; i++) {
         int tx, ty, tw, th;

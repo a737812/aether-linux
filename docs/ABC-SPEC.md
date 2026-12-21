@@ -55,6 +55,9 @@ AetherRT 是 Aether Linux 的类 ART 运行时：应用以字节码 `.abc` 分�
 | 0x16 | `band` | | a&b |
 | 0x17 | `bor` | | a\|b |
 | 0x18 | `bnot` | | ~a |
+| 0x19 | `bxor` | | a^b |
+| 0x1a | `shl` | | a<<(b&63) |
+| 0x1b | `shr` | | a>>(b&63)（算术右移） |
 | 0x20 | `eq` | | a==b → 0/1（整数比较） |
 | 0x21 | `ne` | | a!=b |
 | 0x22 | `lt` | | a<b |

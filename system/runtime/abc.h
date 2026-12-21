@@ -26,6 +26,9 @@ enum {
     OP_BAND   = 0x16,
     OP_BOR    = 0x17,
     OP_BNOT   = 0x18,
+    OP_BXOR   = 0x19,
+    OP_SHL    = 0x1a, /* a << (b & 63) */
+    OP_SHR    = 0x1b, /* a >> (b & 63), arithmetic */
     OP_EQ     = 0x20,
     OP_NE     = 0x21,
     OP_LT     = 0x22,

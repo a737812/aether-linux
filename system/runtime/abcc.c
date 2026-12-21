@@ -96,12 +96,13 @@ static void tokenize(const char *src) {
         if (i + 1 < (int)strlen(src) &&
             ((c == '=' && src[i + 1] == '=') || (c == '!' && src[i + 1] == '=') ||
              (c == '<' && src[i + 1] == '=') || (c == '>' && src[i + 1] == '=') ||
+             (c == '<' && src[i + 1] == '<') || (c == '>' && src[i + 1] == '>') ||
              (c == '&' && src[i + 1] == '&') || (c == '|' && src[i + 1] == '|'))) {
             char two[3] = { c, src[i + 1], 0 };
             add_tok(TK_PUNCT, two, 2, 0, line);
             i += 2; continue;
         }
-        if (c && strchr("+-*/%(){}[];,<>=!&|", c)) {
+        if (c && strchr("+-*/%(){}[];,<>=!&|^~", c)) {
             char one[2] = { c, 0 };
             add_tok(TK_PUNCT, one, 1, 0, line);
             i++; continue;
@@ -271,6 +272,12 @@ static int parse_primary(int *t) {
         if (*t == TY_STR) die(tk->line, "cannot apply ! to string");
         emit1(OP_LNOT); *t = TY_INT; return 0;
     }
+    if (is_p("~")) {
+        next();
+        if (parse_primary(t) < 0) return -1;
+        if (*t == TY_STR) die(tk->line, "cannot apply ~ to string");
+        emit1(OP_BNOT); *t = TY_INT; return 0;
+    }
     if (tk->kind == TK_IDENT) {
         char name[64]; int line = tk->line;
         strncpy(name, tk->text, 63); name[63] = 0;
@@ -372,12 +379,23 @@ static int parse_add(int *t) {
     }
     return 0;
 }
-static int parse_rel(int *t) {
+static int parse_shift(int *t) {
     if (parse_add(t) < 0) return -1;
+    while (is_p("<<") || is_p(">>")) {
+        int shl = cur()->text[0] == '<'; next();
+        int rt;
+        if (parse_add(&rt) < 0) return -1;
+        if (*t == TY_STR || rt == TY_STR) die(cur()->line, "bitwise ops need int");
+        emit1(shl ? OP_SHL : OP_SHR); *t = TY_INT;
+    }
+    return 0;
+}
+static int parse_rel(int *t) {
+    if (parse_shift(t) < 0) return -1;
     while (is_p("<") || is_p("<=") || is_p(">") || is_p(">=")) {
         char op0 = cur()->text[0], op1 = cur()->text[1]; next();
         int rt;
-        if (parse_add(&rt) < 0) return -1;
+        if (parse_shift(&rt) < 0) return -1;
         if (*t == TY_STR || rt == TY_STR) die(cur()->line, "cannot compare strings with < >");
         emit1(op0 == '<' ? (op1 == '=' ? OP_LE : OP_LT) : (op1 == '=' ? OP_GE : OP_GT));
         *t = TY_INT;
@@ -401,14 +419,47 @@ static int parse_eq(int *t) {
     }
     return 0;
 }
-static int parse_and(int *t) {
+static int parse_band(int *t) {
     if (parse_eq(t) < 0) return -1;
+    while (is_p("&")) {
+        next();
+        int rt;
+        if (parse_eq(&rt) < 0) return -1;
+        if (*t == TY_STR || rt == TY_STR) die(cur()->line, "bitwise ops need int");
+        emit1(OP_BAND); *t = TY_INT;
+    }
+    return 0;
+}
+static int parse_bxor(int *t) {
+    if (parse_band(t) < 0) return -1;
+    while (is_p("^")) {
+        next();
+        int rt;
+        if (parse_band(&rt) < 0) return -1;
+        if (*t == TY_STR || rt == TY_STR) die(cur()->line, "bitwise ops need int");
+        emit1(OP_BXOR); *t = TY_INT;
+    }
+    return 0;
+}
+static int parse_bor(int *t) {
+    if (parse_bxor(t) < 0) return -1;
+    while (is_p("|")) {
+        next();
+        int rt;
+        if (parse_bxor(&rt) < 0) return -1;
+        if (*t == TY_STR || rt == TY_STR) die(cur()->line, "bitwise ops need int");
+        emit1(OP_BOR); *t = TY_INT;
+    }
+    return 0;
+}
+static int parse_and(int *t) {
+    if (parse_bor(t) < 0) return -1;
     while (is_p("&&")) {
         next();
         if (*t == TY_STR) die(cur()->line, "&& needs int");
         uint32_t jfalse = emit_jmp(OP_JZ);
         int rt;
-        if (parse_eq(&rt) < 0) return -1;
+        if (parse_bor(&rt) < 0) return -1;
         if (rt == TY_STR) die(cur()->line, "&& needs int");
         uint32_t jfalse2 = emit_jmp(OP_JZ);
         emit1(OP_PUSH); emit32(1);

@@ -83,6 +83,9 @@ static int gen_func(FILE *o, AbcProgram *p, uint32_t fi) {
         case OP_BAND: fprintf(o, "  { i64 b = st[--sp]; st[sp-1] &= b; }\n"); break;
         case OP_BOR: fprintf(o, "  { i64 b = st[--sp]; st[sp-1] |= b; }\n"); break;
         case OP_BNOT: fprintf(o, "  st[sp-1] = ~st[sp-1];\n"); break;
+        case OP_BXOR: fprintf(o, "  { i64 b = st[--sp]; st[sp-1] ^= b; }\n"); break;
+        case OP_SHL: fprintf(o, "  { i64 b = st[--sp]; st[sp-1] = (i64)((u64)st[sp-1] << ((u64)b & 63)); }\n"); break;
+        case OP_SHR: fprintf(o, "  { i64 b = st[--sp]; st[sp-1] >>= ((u64)b & 63); }\n"); break;
         case OP_EQ: case OP_NE: case OP_LT: case OP_LE: case OP_GT: case OP_GE: {
             const char *sym = op == OP_EQ ? "==" : op == OP_NE ? "!=" : op == OP_LT ? "<" : op == OP_LE ? "<=" : op == OP_GT ? ">" : ">=";
             fprintf(o, "  { i64 b = st[--sp]; st[sp-1] = (st[sp-1] %s b) ? 1 : 0; }\n", sym); break;

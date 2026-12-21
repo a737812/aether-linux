@@ -46,7 +46,7 @@ static const struct { const char *name; int op; int type; } ops[] = {
     {"store", OP_STORE, 2}, {"gload", OP_GLOAD, 3}, {"gstore", OP_GSTORE, 3}, {"pop", OP_POP, 0},
     {"dup", OP_DUP, 0}, {"add", OP_ADD, 0}, {"sub", OP_SUB, 0}, {"mul", OP_MUL, 0},
     {"div", OP_DIV, 0}, {"mod", OP_MOD, 0}, {"neg", OP_NEG, 0}, {"band", OP_BAND, 0},
-    {"bor", OP_BOR, 0}, {"bnot", OP_BNOT, 0}, {"eq", OP_EQ, 0}, {"ne", OP_NE, 0},
+    {"bor", OP_BOR, 0}, {"bnot", OP_BNOT, 0}, {"bxor", OP_BXOR, 0}, {"shl", OP_SHL, 0}, {"shr", OP_SHR, 0}, {"eq", OP_EQ, 0}, {"ne", OP_NE, 0},
     {"lt", OP_LT, 0}, {"le", OP_LE, 0}, {"gt", OP_GT, 0}, {"ge", OP_GE, 0},
     {"lnot", OP_LNOT, 0}, {"jmp", OP_JMP, 4}, {"jz", OP_JZ, 4}, {"jnz", OP_JNZ, 4},
     {"call", OP_CALL, 3}, {"calln", OP_CALLN, 3}, {"ret", OP_RET, 0}, {"newarr", OP_NEWARR, 0},
