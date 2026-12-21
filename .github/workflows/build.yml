@@ -24,7 +24,7 @@ jobs:
             build-essential bison flex bc libssl-dev libelf-dev libncurses-dev \
             cpio gzip xz-utils bzip2 xorriso mtools grub-pc-bin grub-efi-amd64-bin \
             grub-common qemu-system-x86 zlib1g-dev ca-certificates curl wget \
-            busybox-static tcc
+            busybox-static tcc zstd
 
       - name: Cache source tarballs
         uses: actions/cache@v4
@@ -79,6 +79,8 @@ jobs:
           name: aether-linux-2.4.0-x86_64
           path: |
             out/aether-linux-2.4.0-x86_64.iso
+            out/aether-proot-x86_64.tar.xz
+            out/aether-proot-x86_64.tar.zst
             out/initrd.cpio.gz
             out/screens/desktop.png
             out/screens/mobile.png
@@ -106,6 +108,8 @@ jobs:
           # other workflows (android / arm64) may have created the release first — always upload
           gh release upload "$TAG" --clobber \
             out/aether-linux-2.4.0-x86_64.iso \
+            out/aether-proot-x86_64.tar.xz \
+            out/aether-proot-x86_64.tar.zst \
             out/screens/desktop.png \
             out/screens/mobile.png \
             out/screens/store-phone.png \

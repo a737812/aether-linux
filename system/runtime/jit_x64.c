@@ -17,22 +17,9 @@
 #include <string.h>
 #include <stddef.h>
 
-int jit_available(void) {
 #if defined(__x86_64__)
-    return 1;
-#else
-    return 0;
-#endif
-}
 
-#if !defined(__x86_64__)
-
-void jit_set_interp(JitInterpFn fn) { (void)fn; }
-int jit_run(AbcProgram *p, int64_t *globals, uint32_t entry, int64_t *out) {
-    (void)p; (void)globals; (void)entry; (void)out; return 0;
-}
-
-#else /* __x86_64__ */
+int jit_available(void) { return 1; }
 
 #include <sys/mman.h>
 #include <unistd.h>

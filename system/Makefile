@@ -4,7 +4,7 @@ BUILD ?= build
 BIN := $(BUILD)
 
 COMMON_UI := common/ui.c common/agp_client.c
-RUNTIME_SRC := runtime/avm.c runtime/abc.c runtime/aetrt.c runtime/agp_rt.c runtime/jit_x64.c
+RUNTIME_SRC := runtime/avm.c runtime/abc.c runtime/aetrt.c runtime/agp_rt.c runtime/jit_x64.c runtime/jit_arm64.c
 APPS := aurora-term aurora-files aurora-store aurora-settings aurora-edit aurora-calc aurora-about aurora-installer aurora-bl aurora-root aurora-browser aurora-login aurora-logs
 
 all: $(BIN)/aetherd $(BIN)/aetherctl $(BIN)/aet $(BIN)/avm $(BIN)/aot $(BIN)/abcc $(BIN)/abcasm \
@@ -20,7 +20,7 @@ $(BIN)/aetherctl: init/aetherctl.c aet/sha256.c | $(BIN)
 $(BIN)/aet: aet/aet.c aet/zip.c aet/sha256.c aet/rsa.c | $(BIN)
 	$(CC) $(CFLAGS) -o $@ aet/aet.c aet/zip.c aet/sha256.c aet/rsa.c -lz
 $(BIN)/avm: $(RUNTIME_SRC) runtime/abc.h runtime/aetrt.h runtime/jit.h | $(BIN)
-	$(CC) $(CFLAGS) -o $@ runtime/avm.c runtime/abc.c runtime/aetrt.c runtime/agp_rt.c runtime/jit_x64.c
+	$(CC) $(CFLAGS) -o $@ runtime/avm.c runtime/abc.c runtime/aetrt.c runtime/agp_rt.c runtime/jit_x64.c runtime/jit_arm64.c
 $(BIN)/aot: runtime/aot.c runtime/abc.c | $(BIN)
 	$(CC) $(CFLAGS) -o $@ runtime/aot.c runtime/abc.c
 $(BIN)/abcc: runtime/abcc.c runtime/abc.c | $(BIN)

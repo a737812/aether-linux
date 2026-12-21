@@ -161,7 +161,38 @@ export AET_AOT="$OUT/bin/aot"
 "$OUT/bin/aet" install aether-welcome
 echo "[rootfs] installed.db:"; cat "$ROOTFS/var/lib/aet/installed.db"
 
-# clean package manager temp files
+# Proot / Tiny Container rootfs for x86_64 (parity with the arm64 proot package):
+# /usr/bin/aether-proot + .tiny.yaml + aether-proot-x86_64.tar.{xz,zst}
+mkdir -p "$ROOTFS/usr/bin"
+cat > "$ROOTFS/usr/bin/aether-proot" <<'PEOF'
+#!/bin/sh
+# aether-proot — Aurora Desktop inside a proot container (no kernel, no fb0/DRM).
+# Serves the desktop over VNC/RFB on 127.0.0.1:${AURORA_VNC_PORT:-5900}.
+export PATH=/usr/local/bin:/usr/bin:/bin:/sbin:/usr/sbin
+export HOME="${HOME:-/home/aether}"
+export USER="${USER:-aether}"
+export AURORA_VNC=1
+export AURORA_VNC_PORT="${AURORA_VNC_PORT:-5900}"
+if [ -n "${TINY_VNC_SOCK:-}" ]; then export AURORA_VNC_SOCK="$TINY_VNC_SOCK"; fi
+export AURORA_W="${AURORA_W:-800}"
+export AURORA_H="${AURORA_H:-600}"
+mkdir -p /run /tmp /var/log /var/lib/aet 2>/dev/null || true
+chmod 1777 /tmp 2>/dev/null || true
+echo "Aether Linux (proot) — Aurora Desktop VNC on 127.0.0.1:${AURORA_VNC_PORT}"
+exec /usr/bin/aurora-desktop
+PEOF
+chmod 0755 "$ROOTFS/usr/bin/aether-proot"
+cat > "$ROOTFS/.tiny.yaml" <<'TEOF'
+name: Aether Linux
+boot_command: /usr/bin/aether-proot
+TEOF
+ln -sf /usr/bin/aether-proot "$ROOTFS/usr/bin/aether-start"
+rm -f "$OUT/aether-proot-x86_64.tar.xz" "$OUT/aether-proot-x86_64.tar.zst"
+tar -C "$ROOTFS" --exclude=./proc --exclude=./sys --exclude=./dev -cf - . | xz -T0 -6 > "$OUT/aether-proot-x86_64.tar.xz"
+if command -v zstd >/dev/null 2>&1; then
+  tar -C "$ROOTFS" --exclude=./proc --exclude=./sys --exclude=./dev -cf - . | zstd -T0 -3 -q -o "$OUT/aether-proot-x86_64.tar.zst"
+fi
+# clean package manager temp files (but keep .tiny.yaml / aether-proot created above)
 rm -rf "$ROOTFS/tmp/"*
 
 # pack initramfs (newc + gzip)

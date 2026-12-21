@@ -14,6 +14,7 @@ on:
       - 'scripts/**'
       - 'rootfs/**'
       - 'packages/**'
+      - 'tools/**'
       - '.github/workflows/arm64.yml'
   workflow_dispatch:
 
@@ -38,6 +39,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install ARM64 JIT test toolchain (cross gcc + qemu-user)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user python3
+        # (packages may also be installed in the next step; keep separate so the JIT test runs early)
+
+      - name: ARM64 machine-code JIT self-test (interpreter == JIT under qemu-aarch64)
+        run: bash tools/test_jit_arm64.sh
+
       - name: Install cross toolchain and build dependencies
         run: |
           set -euo pipefail
@@ -46,7 +56,7 @@ jobs:
             build-essential bison flex bc libssl-dev libelf-dev libncurses-dev \
             cpio gzip xz-utils bzip2 zlib1g-dev ca-certificates curl wget \
             gcc-aarch64-linux-gnu libc6-arm64-cross libc6-dev-arm64-cross \
-            qemu-system-arm ipxe-qemu zstd
+            qemu-system-arm qemu-user ipxe-qemu zstd
           # libc6-arm64-cross ships the runtime only (libc.so.6, ld-linux-aarch64.so.1)
           # libc6-dev-arm64-cross ships headers + libc.a + crt1.o (needed for the
           # static arm64 busybox and for linking our own binaries).
