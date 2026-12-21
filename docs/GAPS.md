@@ -45,7 +45,7 @@
 | 浏览器引擎能力 | JS / CSS / 图片 | 纯文本结构渲染 | 1.x：CSS 基础 / 表单 / Cookie / 图片解码 / JS 层 |
 | 开发者工具 | adb logcat | dmesg / journal | `aetherctl` + `/var/log/*`；1.x 加日志查看器 |
 | 中文字体 | ✓ | 无（偏好全英文点阵） | ✓ **2.1.0** 7459 字 GB2312 点阵 |
-| Android 应用跑真实 `.axp` | — | 内置模拟终端 | 1.x |
+| Android 应用跑真实 `.axp` | — | 改由小小容器 Aether 版 / Termux proot 真实运行 | 不做 |
 
 ## 明确不学的
 

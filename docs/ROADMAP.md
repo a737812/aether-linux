@@ -95,6 +95,13 @@
 - [x] 锁屏：大时钟 + 日期 + 锁图标 + 点击/Enter 解锁；设置 → Navigation → Lock screen on boot（`desktop.conf` 的 `lock=1`）
 - [x] 对照 Android / 主流发行版盘点缺口并补上输入与锁屏两项（见 `docs/GAPS.md`）
 
+## 2.2.0 "Nova" — proot 与容器
+
+- [x] VNC/RFB 3.8 后端（含 Unix socket `AURORA_VNC_SOCK`）
+- [x] arm64 proot rootfs（含 `.tiny.yaml`）+ Termux 一键脚本 + TUR 社区 PR
+- [x] Aether 版小小容器（fork，`cdn.aether.tiny`，内置 rootfs）
+- [x] Android APK 内跑真实 .axp/.asp 明确不做
+
 ## 2.1.0 "Lumen"（当前）— 语言与加密
 
 - [x] 真中文字形（GB2312 7459 字 16×16 点阵，桌面 UTF-8 渲染）

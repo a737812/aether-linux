@@ -220,6 +220,23 @@ static void setup_persist(void) {
 }
 
 static void trim(char *s);
+/* SELinux: if a compiled policy is installed (/etc/selinux/policy), load it into the
+ * kernel LSM (/sys/fs/selinux/load) and switch to enforcing unless selinux=0. */
+static void selinux_init(void) {
+    if (access("/sys/fs/selinux", F_OK) != 0) { logmsg("selinux: LSM inactive in this kernel"); return; }
+    if (boot_has("selinux=0")) { logmsg("selinux: disabled by boot parameter"); return; }
+    const char *pol = "/etc/selinux/policy";
+    int pf = open(pol, O_RDONLY);
+    if (pf < 0) { logmsg("selinux: no policy at %s, staying permissive/disabled", pol); return; }
+    int lf = open("/sys/fs/selinux/load", O_WRONLY);
+    if (lf < 0) { close(pf); logmsg("selinux: cannot open /sys/fs/selinux/load"); return; }
+    char buf[65536]; ssize_t n; size_t tot = 0;
+    while ((n = read(pf, buf, sizeof(buf))) > 0) { ssize_t w = write(lf, buf, (size_t)n); if (w <= 0) break; tot += (size_t)w; }
+    close(pf); close(lf);
+    int ef = open("/sys/fs/selinux/enforce", O_WRONLY);
+    if (ef >= 0) { const char *v = boot_has("selinux=permissive") ? "0" : "1"; ssize_t r = write(ef, v, 1); (void)r; close(ef); }
+    logmsg("selinux: policy loaded (%zu bytes), mode=%s", tot, boot_has("selinux=permissive") ? "permissive" : "enforcing");
+}
 
 /* ---------------- bootloader lock ----------------
  * Default LOCKED. The state file carries a checksum: official unlock via
@@ -732,7 +749,7 @@ int main(int argc, char **argv) {
         waitpid(-1, NULL, 0);
         logmsg("aetherd: Aether Linux 2.2.0 'Nova' booting (kernel init)");
     }
-    if (is_pid1) { setup_persist(); setup_system_ro(); setup_home_perms(); grant_display_access(); bl_init(); run_modules(); start_network(); }
+    if (is_pid1) { setup_persist(); setup_system_ro(); setup_home_perms(); grant_display_access(); selinux_init(); bl_init(); run_modules(); start_network(); }
 
     detect_runlevel();
     logmsg("aetherd: runlevel=%s", g_runlevel);
