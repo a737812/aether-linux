@@ -39,7 +39,7 @@ qemu-system-x86_64 -m 512 -cdrom aether-linux-2.4.0-x86_64.iso -drive file=aethe
 | 包管理器 | **aet** | 原子安装/卸载/依赖解析/本地仓库/远程源/构建工具 |
 | 包格式 | **.asp** 软件包 · **.axp** 安装包 | 类似 `.apk` 的 ZIP 容器，带元数据、图标、桌面入口、校验清单 |
 | 运行时 | **AetherRT**（类 ART） | 自研 `.abc` 字节码 · `abcc` 编译器 · `avm` 解释器 · `aot` AOT 翻译器（abc→C→tcc→原生 ELF `.oat`） |
-| 桌面 | **Aurora Desktop**（极光桌面） | 自研 fbdev 合成器/窗口管理器/面板/启动器 + AGP 图形协议 + 内置应用 |
+| 桌面 | **Aurora Desktop**（极光桌面） | 自研 **DRM/KMS** 合成器（fbdev 回退）/窗口管理器/面板/启动器 + AGP 图形协议 + 内置应用；支持 VNC/RFB 远程显示 |
 | 应用仓库 | **Aether Store** (`aurora-store`) | 顶部 **Official / Community** 两个标签页；一键安装（下载 → sha256 校验 → 解包 → AOT）；社区页醒目恶意软件警告 |
 | 手机版 | **Phone edition** | 竖屏布局、顶部状态栏、**三大金刚键导航栏**（返回/主页/最近）+ **全面屏手势**（边缘内滑返回、底部上滑主页、上滑停顿最近任务），内核参数 `aether.mobile=1` 或 GRUB 的 Phone 菜单项；与桌面版功能一致 |
 | 系统区 | **/system（只读）** | 预装应用与核心组件放在 `/system/bin`，由 aetherd 以只读方式挂载；`/usr/bin` 只是符号链接，外来包装不进系统区 |
@@ -57,7 +57,7 @@ qemu-system-x86_64 -m 512 -cdrom aether-linux-2.4.0-x86_64.iso -drive file=aethe
 | Bootloader 锁 | 默认 **LOCKED**（`/etc/aether/bootloader.conf` 带校验码）；「Bootloader」应用官方解锁保留全部数据；状态文件被第三方篡改 → 重启判定违规并擦除 `/home`、`/var/lib/aet`、`/var/cache/aet` 后恢复 LOCKED；控制中心状态行显示 BL 状态 | 0.8.0 |
 | Root Manager | 预装 **Root Manager**（`aurora-root`）：① 列出第三方应用并逐个 **Grant / Revoke** root（写入 `/var/lib/aet/permissions.db` 的 `<pkg>|root|1`，被授予的应用启动时不再降 UID 并带 `AETHER_ROOTED=1`）；② 模块管理 `/data/aether_modules/<id>/`（`module.prop` / `post-fs-data.sh` / `service.sh`，`disabled` 文件禁用，一键 **Install sample module**）；③ **Soft reboot**（aetherd `soft-reboot`：重载 desktop + shell，不重启内核）/ **Reboot** / **Power off** | 0.9.0 |
 | 模块系统 | `/data/aether_modules/<id>/`：`module.prop`（id/name/version）、`post-fs-data.sh`（开机早期同步执行）、`service.sh`（后台常驻，日志 `/var/log/modules.log`）、`disabled` 停用标记；`aetherd` 启动时由 `run_modules()` 加载，镜像自带样本模块 `rootfs/usr/share/aether/modules/sample` | 0.9.0 |
-| 自研浏览器 | 预装 **Aether Browser**（`aurora-browser`）：自研 HTML 解析与文本渲染引擎（不使用任何第三方浏览器内核）。地址栏（输入网址或搜索词，走 lite.duckduckgo）、后退/前进/刷新、`wget`/`curl` 抓取（CA 校验失败自动兜底）、标题/段落/列表/`<hr>`/`<img alt>`、`<a href>` 可点击、实体解码、跳过 `<script>/<style>`、键盘与滚动条翻页。v1 不含 CSS 布局、内嵌图片与 JS | 0.9.0 |
+| 自研浏览器 | 预装 **Aether Browser**（`aurora-browser`）：自研 HTML 解析与文本渲染引擎（不使用任何第三方浏览器内核），含 CSS 背景色、表单输入、cookie jar。地址栏（输入网址或搜索词，走 lite.duckduckgo）、后退/前进/刷新、`wget`/`curl` 抓取（CA 校验失败自动兜底）、标题/段落/列表/`<hr>`/`<img alt>`、`<a href>` 可点击、实体解码、跳过 `<script>/<style>`、键盘与滚动条翻页。不含内嵌图片与 JS | 0.9.0 |
 | 桌面文件夹 | 启动器里拖动一个应用磁贴到另一个应用上（或已有文件夹上）→ 合并为文件夹；文件夹磁贴显示 2×2 迷你图标，点击/长按打开文件夹面板（点应用直接启动，**Ungroup** 解散），布局存 `/var/lib/aet/folders.db`，最多 8 个文件夹 | 1.0.0 |
 | 浏览器书签 | Aether Browser 起始页：`b` 收藏当前页（`/var/lib/aet/browser_bookmarks.db`，最多 24 条）、`h` 回起始页，书签以可点击链接列出 | 1.0.0 |
 | 屏幕键盘（手机版） | 状态栏键盘图标开关屏幕键盘：QWERTY / `?123` 符号层、Shift、Delete、Space、Enter、Hide，按键直接发送给当前前台应用（浏览器地址栏、终端、设置等） | 1.1.0 |
