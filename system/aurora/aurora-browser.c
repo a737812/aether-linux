@@ -3,13 +3,19 @@
  *  - address bar (type a URL or a search phrase), back / forward / reload
  *  - fetches pages with wget/curl, parses HTML (tags, entities, <a href>, headings,
  *    lists, <img>), wraps text to the window width
- *  - CSS: tag rules from <style> + inline style= (color, background, text-align, font-weight)
- *  - inline images: BMP / PPM / PNG decoded by aurora-img.h and drawn as colour cells
- *  - JavaScript subset via aurora-js.h (vars, functions, if/while/for, document.write,
- *    console.log, alert, external <script src>)
+ *  - CSS: tag rules from <style> + inline style= (color, background, text-align, font-weight,
+ *    display:flex / display:grid with flex-direction and grid-template-columns -> approximated
+ *    as equal-width text columns side by side)
+ *  - inline images: BMP / PPM / PNG / JPEG (baseline) decoded by aurora-img.h / aurora-jpeg.h
+ *    and drawn as colour cells
+ *  - JavaScript subset via aurora-js.h (vars, functions, objects, arrays, for..in, new/this,
+ *    string/array methods, Math.*, document.write, getElementById -> textContent/innerHTML
+ *    with immediate re-render, console.log, alert, external <script src>)
  *  - clickable links, scrolling with keys or by clicking the scrollbar
- * Limitations (by design): single-column text layout, no tables/flex/grid, JS has no
- * DOM/objects/arrays (document.write output is appended at the end of the page).
+ * Limitations (by design): text-only layout (no flex/grid pixel geometry -- flex/grid are
+ * approximated by equal-width columns), no CSS media queries/positioning, minimal DOM
+ * (only getElementById + textContent/innerHTML; no createElement/addEventListener),
+ * JS has no classes/prototypes/closures/regex/promises.
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -66,6 +72,185 @@ static unsigned char g_has_fg = 0, g_has_bg = 0, g_align = 0;
 static char g_action[260];
 static int g_in_form = 0;
 static int nbmarks = 0;
+
+/* ---------------- minimal DOM (id elements -> line ranges) ---------------- */
+#define MAX_DOM 32
+typedef struct { char id[40]; char tag[12]; int start, end; int active; } DomNode;
+static DomNode dom[MAX_DOM];
+static int ndom = 0;
+typedef struct { char name[14]; int dom; } ElemOpen;
+static ElemOpen estk[64];
+static int nesp = 0;
+
+/* ---------------- flex / grid containers (text-column approximation) ---------------- */
+typedef struct { int kind; /* 1 flex, 2 grid */ int cols; int dir /*0 row 1 column*/;
+                 int y0, nchild, ydepth; int ychild[8]; } FlexBox;
+static FlexBox fx[8];
+static int nfx = 0;
+static void flex_layout(FlexBox *b);
+static void fx_adjust_open(int from, int delta) {
+    for (int k = 0; k < nfx; k++)
+        for (int i = 0; i < fx[k].nchild; i++)
+            if (fx[k].ychild[i] >= from) fx[k].ychild[i] += delta;
+    for (int i = 0; i < ndom; i++)
+        if (dom[i].start >= from) { dom[i].start += delta; dom[i].end += delta; }
+        else if (dom[i].end >= from) dom[i].end += delta;
+}
+static void flex_layout(FlexBox *b) {
+    if (b->kind == 1 && b->dir == 1) return;         /* flex column = normal flow */
+    if (b->kind == 2 && b->cols <= 1) return;
+    int y0 = b->y0;
+    if (y0 < 0) y0 = 0;
+    if (y0 >= nlines) return;
+    int ys[9], n = 0;
+    for (int i = 0; i < b->nchild && n < 8; i++) {
+        int y = b->ychild[i];
+        if (y < y0 || y > nlines) continue;
+        if (n > 0 && y == ys[n - 1]) continue;
+        ys[n++] = y;
+    }
+    if (n == 0) return;
+    int r_start[9], r_h[9], nr = 0;
+    if (ys[0] > y0) { r_start[nr] = y0; r_h[nr] = ys[0] - y0; nr++; }
+    for (int i = 0; i < n && nr < 9; i++) {
+        int s = ys[i], e = (i + 1 < n) ? ys[i + 1] : nlines;
+        if (e > s) { r_start[nr] = s; r_h[nr] = e - s; nr++; }
+    }
+    if (nr < 2) return;
+    int cols = (b->kind == 2) ? b->cols : nr;
+    if (cols > nr) cols = nr;
+    if (cols < 2) return;
+    int cw = LINE_CH / cols;
+    if (cw < 6) { cols = 2; cw = LINE_CH / 2; }
+    static VLine out_l[500];
+    int nn = 0, bi = 0;
+    while (bi < nr && nn < 490) {
+        int nrow = (nr - bi >= cols) ? cols : (nr - bi);
+        int hmax = 0;
+        for (int c = 0; c < nrow; c++) if (r_h[bi + c] > hmax) hmax = r_h[bi + c];
+        for (int r = 0; r < hmax && nn < 490; r++) {
+            VLine *o = &out_l[nn++];
+            memset(o, 0, sizeof(*o));
+            o->link = -1;
+            int pos = 0;
+            for (int c = 0; c < nrow; c++) {
+                int idx = r_start[bi + c] + r;
+                if (c > 0) { while (pos < c * (cw + 1) && pos < LINE_CH) o->text[pos++] = ' '; }
+                if (r < r_h[bi + c] && idx < nlines) {
+                    VLine *src = &lines[idx];
+                    if (c == 0) {
+                        o->fg = src->fg; o->bg = src->bg; o->has_fg = src->has_fg; o->has_bg = src->has_bg;
+                        o->align = src->align; o->heading = src->heading; o->link = src->link;
+                    }
+                    int sl = (int)strlen(src->text);
+                    if (sl > cw) sl = cw;
+                    for (int k = 0; k < sl && pos < LINE_CH; k++) o->text[pos++] = src->text[k];
+                    for (int k = sl; k < cw && pos < LINE_CH; k++) o->text[pos++] = ' ';
+                }
+            }
+            if (pos > 0) o->text[pos] = 0;
+        }
+        bi += nrow;
+    }
+    while (nn > 0 && out_l[nn - 1].text[0] == 0) nn--;
+    int oldn = nlines - y0;
+    int delta = nn - oldn;
+    if (nlines + delta > MAX_LINES) { int allow = MAX_LINES - (nlines - oldn); if (allow < 0) allow = 0; if (nn > allow) nn = allow; delta = nn - oldn; }
+    if (delta > 0) for (int i = nlines - 1; i >= y0 + oldn; i--) lines[i + delta] = lines[i];
+    else if (delta < 0) for (int i = y0 + oldn; i < nlines; i++) lines[i + delta] = lines[i];
+    for (int i = 0; i < nn; i++) lines[y0 + i] = out_l[i];
+    nlines += delta;
+    fx_adjust_open(y0 + oldn, delta);
+}
+
+/* DOM callbacks exposed to the JS engine (aurora-js.h JsHost) */
+static int dom_get_cb(void *ud, const char *id) {
+    (void)ud;
+    for (int i = 0; i < ndom; i++) if (strcmp(dom[i].id, id) == 0) return i;
+    return -1;
+}
+static void dom_get_text_cb(void *ud, int node, char *out, size_t osz) {
+    (void)ud;
+    if (osz == 0) return;
+    out[0] = 0;
+    if (node < 0 || node >= ndom) return;
+    DomNode *dn = &dom[node];
+    int s = dn->start, e = dn->end;
+    if (s < 0) s = 0;
+    if (e > nlines) e = nlines;
+    size_t k = 0;
+    for (int i = s; i < e; i++) {
+        if (i > s && k + 1 < osz) out[k++] = '\n';
+        const char *t = lines[i].text;
+        size_t l = strlen(t);
+        if (k + l >= osz) l = osz - 1 - k;
+        memcpy(out + k, t, l); k += l; out[k] = 0;
+        if (k >= osz - 1) break;
+    }
+    out[k] = 0;
+}
+static void dom_set_text_cb(void *ud, int node, const char *text, int is_html) {
+    (void)ud;
+    if (node < 0 || node >= ndom) return;
+    DomNode *dn = &dom[node];
+    char plain[1024]; size_t pk = 0;
+    if (is_html) {
+        for (const char *p = text; *p && pk < sizeof(plain) - 1; p++) {
+            if (*p == '<') { while (*p && *p != '>') p++; if (!*p) break; continue; }
+            plain[pk++] = *p;
+        }
+    } else {
+        while (*text && pk < sizeof(plain) - 1) plain[pk++] = *text++;
+    }
+    plain[pk] = 0;
+    VLine tmpl; memset(&tmpl, 0, sizeof(tmpl));
+    int old_start = dn->start, old_end = dn->end;
+    if (old_start < 0) old_start = 0;
+    if (old_start < nlines) tmpl = lines[old_start];
+    if (old_end < old_start) old_end = old_start;
+    if (old_end > nlines) old_end = nlines;
+    static VLine newl[64]; int nn = 0;
+    const char *p = plain;
+    while (*p && nn < 64) {
+        const char *nl = strchr(p, '\n');
+        size_t ll = nl ? (size_t)(nl - p) : strlen(p);
+        while (ll > 0 && p[ll - 1] == '\r') ll--;
+        size_t off = 0;
+        do {
+            size_t take = ll - off; if (take > LINE_CH) take = LINE_CH;
+            VLine *l = &newl[nn++];
+            memset(l, 0, sizeof(*l));
+            l->fg = tmpl.fg; l->bg = tmpl.bg; l->has_fg = tmpl.has_fg; l->has_bg = tmpl.has_bg;
+            l->align = tmpl.align; l->heading = tmpl.heading; l->link = -1;
+            if (take) memcpy(l->text, p + off, take);
+            l->text[take] = 0;
+            off += take;
+            if (nn >= 64) break;
+        } while (off < ll);
+        if (!nl) break;
+        p = nl + 1;
+    }
+    if (nn == 0) { memset(&newl[0], 0, sizeof(VLine)); newl[0].link = -1; nn = 1; }
+    int oldn = old_end - old_start;
+    if (nlines - oldn + nn > MAX_LINES) {
+        int allow = MAX_LINES - (nlines - oldn);
+        if (allow < 1) allow = 1;
+        if (nn > allow) nn = allow;
+    }
+    int delta = nn - oldn;
+    if (delta > 0) for (int i = nlines - 1; i >= old_end; i--) lines[i + delta] = lines[i];
+    else if (delta < 0) for (int i = old_end; i < nlines; i++) lines[i + delta] = lines[i];
+    for (int i = 0; i < nn; i++) lines[old_start + i] = newl[i];
+    nlines += delta;
+    for (int i = 0; i < ndom; i++) {
+        DomNode *d = &dom[i];
+        if (i == node) { d->start = old_start; d->end = old_start + nn; continue; }
+        if (d->start >= old_end && d->end >= old_end) { d->start += delta; d->end += delta; }
+        else if (d->start <= old_start && d->end >= old_end) { d->end += delta; }
+        else if (d->end >= old_start) { d->end += delta; if (d->end < d->start) d->end = d->start; }
+    }
+}
+static JsHost g_jshost = { NULL, dom_get_cb, dom_get_text_cb, dom_set_text_cb };
 
 static const char *bm_path(void) {
     const char *p = getenv("AETHER_BOOKMARKS");
@@ -191,26 +376,52 @@ static void resolve_href(const char *base, const char *href, char *out, size_t o
     if (slash && slash > out + 7) { slash[1] = 0; strncat(out, href, osz - strlen(out) - 1); }
 }
 
-/* ---------------- fetching ---------------- */
+/* ---------------- fetching ----------------
+ * Security: URLs come from the address bar and from untrusted page links, so we
+ * NEVER pass them through a shell (system()) -- argv is passed directly with
+ * execvp.  TLS certificate validation is never disabled (no curl -k, no
+ * wget --no-check-certificate): a failed fetch is reported as an error. */
 static int is_local(const char *u) { return strncmp(u, "file://", 7) == 0; }
+static int run_argv(char *const argv[]) {
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        int dn = open("/dev/null", O_RDWR);
+        if (dn >= 0) { dup2(dn, 1); dup2(dn, 2); if (dn > 2) close(dn); }
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    int st = 0;
+    if (waitpid(pid, &st, 0) < 0) return -1;
+    return (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : -1;
+}
 static int fetch_url(const char *url, char *dst, size_t dsz) {
     if (is_local(url)) {
         snprintf(dst, dsz, "%s", url + 7);
         return access(dst, R_OK) == 0 ? 0 : -1;
     }
-    char cmd[900];
     const char *tmp = "/tmp/aurora-browser.html";
-    snprintf(cmd, sizeof(cmd),
-        "curl -fsSL -k -s --connect-timeout 10 --max-time 20 -c /tmp/aurora-browser.cookies -b /tmp/aurora-browser.cookies -o %s '%s' 2>/dev/null "
-        "|| { if [ -f /etc/ssl/certs/ca-certificates.crt ]; then "
-        "wget -q -T 15 -t 1 --ca-certificate=/etc/ssl/certs/ca-certificates.crt -O %s '%s' 2>/dev/null "
-        "|| wget -q -T 15 -t 1 --no-check-certificate -O %s '%s' 2>/dev/null; "
-        "else wget -q -T 15 -t 1 --no-check-certificate -O %s '%s' 2>/dev/null; fi; }",
-        tmp, url, tmp, url, tmp, url, tmp, url);
-    int r = system(cmd);
-    if (r != 0) return -1;
+    char u2[220];
+    snprintf(u2, sizeof(u2), "%s", url ? url : "");
+    if (!u2[0] || strncmp(u2, "-", 1) == 0) return -1;
+    unlink(tmp);
+    char *cargv[] = { "curl", "-fsSL", "-s", "--connect-timeout", "10", "--max-time", "20",
+                      "-c", "/tmp/aurora-browser.cookies", "-b", "/tmp/aurora-browser.cookies",
+                      "-o", (char *)tmp, "--", u2, NULL };
+    int ok = (run_argv(cargv) == 0 && access(tmp, R_OK) == 0);
+    if (!ok) {
+        unlink(tmp);
+        char *wargv_ca[] = { "wget", "-q", "-T", "15", "-t", "1",
+                             "--ca-certificate=/etc/ssl/certs/ca-certificates.crt",
+                             "-O", (char *)tmp, u2, NULL };
+        char *wargv[] = { "wget", "-q", "-T", "15", "-t", "1", "-O", (char *)tmp, u2, NULL };
+        if (access("/etc/ssl/certs/ca-certificates.crt", R_OK) == 0) ok = (run_argv(wargv_ca) == 0);
+        else ok = (run_argv(wargv) == 0);
+        ok = ok && access(tmp, R_OK) == 0;
+    }
+    if (!ok) return -1;
     snprintf(dst, dsz, "%s", tmp);
-    return access(dst, R_OK) == 0 ? 0 : -1;
+    return 0;
 }
 
 /* ---------------- HTML -> lines ---------------- */
@@ -349,7 +560,8 @@ static unsigned int css_color(const char *v) {
     }
     return 0;
 }
-typedef struct { char tag[10]; unsigned int fg, bg; unsigned char has_fg, has_bg, align, bold; } CssRule;
+typedef struct { char tag[10]; char cls[16]; unsigned int fg, bg; unsigned char has_fg, has_bg, align, bold;
+                 unsigned char display; unsigned char flexdir; unsigned char gridcols; } CssRule;
 #define MAX_CSS_RULES 64
 static CssRule css_rules[MAX_CSS_RULES];
 static int ncss_rules = 0;
@@ -380,6 +592,23 @@ static void css_apply_props(CssRule *r, const char *props) {
             if (val[0] == 'c') r->align = 1; else if (val[0] == 'r') r->align = 2; else r->align = 0;
         } else if (kl == 11 && strncmp(ks, "font-weight", 11) == 0) {
             r->bold = (val[0] == 'b' || (val[0] >= '6' && val[0] <= '9')) ? 1 : 0;
+        } else if (kl == 7 && strncmp(ks, "display", 7) == 0) {
+            if (strncmp(val, "flex", 4) == 0 || strncmp(val, "inline-flex", 11) == 0) r->display = 1;
+            else if (strncmp(val, "grid", 4) == 0 || strncmp(val, "inline-grid", 11) == 0) r->display = 2;
+            else r->display = 0;
+        } else if (kl == 14 && strncmp(ks, "flex-direction", 14) == 0) {
+            r->flexdir = (val[0] == 'c') ? 1 : 0;
+        } else if (kl == 21 && strncmp(ks, "grid-template-columns", 21) == 0) {
+            int cols = 0;
+            const char *rep = strstr(val, "repeat(");
+            if (rep) cols = atoi(rep + 7);
+            else {
+                const char *q = val;
+                while (*q) { if (*q == ' ' || *q == '\t') q++; else { cols++; while (*q && *q != ' ' && *q != '\t') q++; } }
+            }
+            if (cols < 1) cols = 1;
+            if (cols > 4) cols = 4;
+            r->gridcols = (unsigned char)cols;
         }
         p++;
     }
@@ -417,9 +646,17 @@ static void parse_css(const char *css) {
             char tagn[10]; int k = 0;
             while (*t && *t != '.' && *t != '#' && *t != ' ' && k < 9) tagn[k++] = (char)tolower((unsigned char)*t++);
             tagn[k] = 0;
-            if (tagn[0] && ncss_rules < MAX_CSS_RULES) {
+            char clsn[16]; clsn[0] = 0;
+            if (*t == '.') {
+                t++; int ck = 0;
+                while (*t && *t != '.' && *t != '#' && *t != ' ' && *t != ':' && ck < 15)
+                    clsn[ck++] = (char)tolower((unsigned char)*t++);
+                clsn[ck] = 0;
+            }
+            if ((tagn[0] || clsn[0]) && ncss_rules < MAX_CSS_RULES) {
                 CssRule rule; memset(&rule, 0, sizeof(rule));
                 snprintf(rule.tag, sizeof(rule.tag), "%s", tagn);
+                snprintf(rule.cls, sizeof(rule.cls), "%s", clsn);
                 css_apply_props(&rule, props);
                 css_rules[ncss_rules++] = rule;
             }
@@ -430,8 +667,45 @@ static void parse_css(const char *css) {
 }
 static CssRule *css_find(const char *tag) {
     CssRule *found = NULL;
-    for (int i = 0; i < ncss_rules; i++) if (strcmp(css_rules[i].tag, tag) == 0) found = &css_rules[i];
+    for (int i = 0; i < ncss_rules; i++)
+        if (css_rules[i].cls[0] == 0 && strcmp(css_rules[i].tag, tag) == 0) found = &css_rules[i];
     return found;
+}
+/* merge tag rule + .class rules for an element carrying class="a b" into *tmp */
+static CssRule *css_lookup(const char *tag, const char *clsattr, CssRule *tmp) {
+    memset(tmp, 0, sizeof(*tmp));
+    CssRule *base = css_find(tag);
+    if (base) *tmp = *base;
+    if (clsattr && clsattr[0]) {
+        char cbuf[96]; snprintf(cbuf, sizeof(cbuf), "%s", clsattr);
+        char *p = cbuf;
+        while (*p) {
+            while (*p == ' ') p++;
+            char *st = p;
+            while (*p && *p != ' ') p++;
+            char save = *p;
+            *p = 0;
+            if (st[0]) {
+                for (int i = 0; i < ncss_rules; i++) {
+                    CssRule *r = &css_rules[i];
+                    if (!r->cls[0] || strcmp(r->cls, st) != 0) continue;
+                    if (r->tag[0] && strcmp(r->tag, tag) != 0) continue;
+                    if (r->has_fg) { tmp->fg = r->fg; tmp->has_fg = 1; }
+                    if (r->has_bg) { tmp->bg = r->bg; tmp->has_bg = 1; }
+                    if (r->align) tmp->align = r->align;
+                    if (r->bold) tmp->bold = r->bold;
+                    if (r->display) tmp->display = r->display;
+                    if (r->flexdir) tmp->flexdir = r->flexdir;
+                    if (r->gridcols) tmp->gridcols = r->gridcols;
+                }
+            }
+            if (!save) break;
+            *p = save;
+            p++;
+        }
+    }
+    if (!tmp->gridcols) tmp->gridcols = 2;
+    return tmp;
 }
 /* current inline style state (globals declared near page_bg) */
 typedef struct { unsigned int fg, bg; unsigned char has_fg, has_bg, align; } StyleSave;
@@ -478,6 +752,7 @@ static void parse_html(const char *html, size_t len) {
     g_action[0] = 0;
     g_in_form = 0;
     ncss_rules = 0;
+    ndom = 0; nesp = 0; nfx = 0;
     g_fg = 0; g_bg = 0; g_has_fg = 0; g_has_bg = 0; g_align = 0; style_sp = 0;
     static char cssbuf[4096];
     int csslen = 0;
@@ -529,6 +804,74 @@ static void parse_html(const char *html, size_t len) {
                 }
                 continue;
             }
+            /* ---- element stack + minimal DOM (elements with id) + flex/grid containers ---- */
+            {
+                static const char *voids[] = { "br","hr","img","input","meta","link","source","area","base","col","embed","param","track","wbr", NULL };
+                int is_void = 0;
+                for (int vi = 0; voids[vi]; vi++) if (strcmp(name, voids[vi]) == 0) { is_void = 1; break; }
+                if (!is_void && name[0]) {
+                    if (!closing) {
+                        int disp = 0, gcols = 2, fdir = 0;
+                        char clsv[80]; clsv[0] = 0;
+                        tag_attr(p, "class", clsv, sizeof(clsv));
+                        CssRule ctmp; CssRule *cr = css_lookup(name, clsv, &ctmp);
+                        if (cr) { if (cr->display) disp = cr->display; if (cr->gridcols) gcols = cr->gridcols; fdir = cr->flexdir; }
+                        char stv[300]; stv[0] = 0;
+                        tag_attr(p, "style", stv, sizeof(stv));
+                        if (stv[0]) {
+                            CssRule tmp; memset(&tmp, 0, sizeof(tmp));
+                            css_apply_props(&tmp, stv);
+                            if (tmp.display) { disp = tmp.display; if (tmp.gridcols) gcols = tmp.gridcols; fdir = tmp.flexdir; }
+                        }
+                        /* child block boundary for the enclosing flex/grid container */
+                        if (nfx > 0) {
+                            static const char *blocks[] = { "div","p","li","section","article","header","footer","nav",
+                                "h1","h2","h3","h4","h5","h6","pre","blockquote","td","th","table","ul","ol","form", NULL };
+                            int isb = 0;
+                            for (int bi = 0; blocks[bi]; bi++) if (strcmp(name, blocks[bi]) == 0) { isb = 1; break; }
+                            if (isb && fx[nfx - 1].nchild < 8) {
+                                if (g_line_len > 0) flush_line();
+                                fx[nfx - 1].ychild[fx[nfx - 1].nchild++] = nlines;
+                            }
+                        }
+                        /* DOM node for elements carrying an id */
+                        char idv[40]; idv[0] = 0;
+                        tag_attr(p, "id", idv, sizeof(idv));
+                        int di = -1;
+                        if (idv[0] && ndom < MAX_DOM) {
+                            if (g_line_len > 0) flush_line();
+                            di = ndom++;
+                            DomNode *dn = &dom[di];
+                            memset(dn, 0, sizeof(*dn));
+                            snprintf(dn->id, sizeof(dn->id), "%s", idv);
+                            snprintf(dn->tag, sizeof(dn->tag), "%s", name);
+                            dn->start = nlines; dn->end = nlines; dn->active = 1;
+                        }
+                        if (nesp < 64) { snprintf(estk[nesp].name, sizeof(estk[0].name), "%s", name); estk[nesp].dom = di; nesp++; }
+                        if (disp && nfx < 8) {
+                            if (g_line_len > 0) flush_line();
+                            FlexBox *b = &fx[nfx++];
+                            memset(b, 0, sizeof(*b));
+                            b->kind = disp; b->cols = gcols; b->dir = fdir; b->y0 = nlines; b->ydepth = nesp - 1;
+                        }
+                    } else {
+                        int mi = nesp - 1;
+                        while (mi >= 0 && strcmp(estk[mi].name, name) != 0) mi--;
+                        if (mi >= 0) {
+                            if (estk[mi].dom >= 0) {
+                                DomNode *dn = &dom[estk[mi].dom];
+                                if (g_line_len > 0) flush_line();
+                                dn->end = nlines; dn->active = 0;
+                            }
+                            while (nfx > 0 && fx[nfx - 1].ydepth >= mi) {
+                                flex_layout(&fx[nfx - 1]);
+                                nfx--;
+                            }
+                            nesp = mi;
+                        }
+                    }
+                }
+            }
             if (!closing && (strcmp(name, "script") == 0 || strcmp(name, "style") == 0 || strcmp(name, "noscript") == 0)) {
                 if (strcmp(name, "style") == 0) { skip = 2; csslen = 0; cssbuf[0] = 0; }
                 else if (strcmp(name, "script") == 0) {
@@ -550,7 +893,9 @@ static void parse_html(const char *html, size_t len) {
                     if (!closing) {
                         unsigned int nf = g_fg, nb = g_bg;
                         unsigned char nhf = g_has_fg, nhb = g_has_bg, na = g_align;
-                        CssRule *cr = css_find(name);
+                        char clsv2[80]; clsv2[0] = 0;
+                        tag_attr(p, "class", clsv2, sizeof(clsv2));
+                        CssRule ctmp2; CssRule *cr = css_lookup(name, clsv2, &ctmp2);
                         if (cr) {
                             if (cr->has_fg) { nf = cr->fg; nhf = 1; }
                             if (cr->has_bg) { nb = cr->bg; nhb = 1; }
@@ -797,7 +1142,7 @@ static void parse_html(const char *html, size_t len) {
         i++;
     }
     if (g_line_len > 0) flush_line();
-    while (nlines > 0 && lines[nlines - 1].text[0] == 0) nlines--;
+    while (nlines > 0 && lines[nlines - 1].text[0] == 0 && !lines[nlines - 1].img) nlines--;
     if (nlines == 0) {
         memset(&lines[0], 0, sizeof(VLine));
         snprintf(lines[0].text, sizeof(lines[0].text), "(empty page or no readable text)");
@@ -821,7 +1166,7 @@ static void parse_html(const char *html, size_t len) {
             }
         }
         if (jslen > 0) {
-            js_run(jsbuf, jsout, sizeof(jsout), jsalert, sizeof(jsalert));
+            js_run_h(jsbuf, jsout, sizeof(jsout), jsalert, sizeof(jsalert), &g_jshost);
             if (jsalert[0]) snprintf(status, sizeof(status), "JS alert: %s", jsalert);
             char *q = jsout;
             while (*q && nlines < MAX_LINES) {

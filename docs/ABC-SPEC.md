@@ -112,7 +112,7 @@ AetherRT 是 Aether Linux 的类 ART 运行时：应用以字节码 `.abc` 分�
 | 28 | `gui_rect` | `(fd,x,y,w,h,color)` | 描边矩形（4px） |
 | 30 | `gui_button` | `(fd,x,y,w,h,label)` | 绘制标准控件按钮（深蓝底 + 青色高亮边 + 居中文字），自动裁剪到窗口内 |
 | 31 | `gui_click_hit` | `(x,y,w,h)` | 最近一次鼠标按下（`gui_poll` 返回 2）是否落在该矩形内；命中则消费这次点击并返回 1，可连续判断多个控件 |
-| 29 | `exec_cmd` | `(cmd) -> i64` | `system(cmd)` 返回状态（终端类应用用） |
+| 29 | `exec_cmd` | `(cmd) -> i64` | **已禁用（2.6.1 安全修复 S3）**：调用直接返回 -1 并记录日志，不执行任何命令 |
 | 32 | `request_permission` | `(name) -> i64` | 向桌面请求权限（AGP_PERM_REQ） |
 | 33 | `open_file` | `(path) -> i64` | 桌面 "open with" 选择器 |
 | 34 | `gui_input` | `(fd,x,y,w,h,text)` | 文本输入框（深色底 + 强调边 + 文字），自动裁剪 |
@@ -159,7 +159,7 @@ app.a ──abcc──▶ app.abc ──aot──▶ app.c ──tcc──▶ ap
 app.aba ──abcasm──▶ app.abc
 ```
 
-### 运行期 JIT（2.5.0）
+### 运行期 JIT（2.5.0 起：x86_64 + ARM64）
 
 `avm` 内置 x86_64 机器码 JIT（`system/runtime/jit_x64.c`）。函数首次被调用时，
 其字节码被直接翻译为原生 x86_64 指令（`mmap` RW → 写入 → `mprotect` RX），之后
@@ -172,7 +172,7 @@ app.aba ──abcasm──▶ app.abc
   指令的函数回退解释器，保证生成代码内存安全
 - `AETHER_JIT=0` 关闭 JIT；`AETHER_JIT_DUMP=1` 可把生成代码导出到 `/tmp/jit-f*.bin`
   以便 `objdump` 检查
-- 非 x86_64 架构（arm64）目前使用解释器；安装期 `aot` 通路保留
+- ARM64：`jit_arm64.c` 生成 AArch64 机器码（x19=ctx/x20=sp/x21=st/x22=locals，C helper 处理 div/mod/数组/内建），qemu-aarch64 下与解释器逐项对比；其他架构回退解释器；安装期 `aot` 通路保留
 
 AOT 输出代码把每条字节码翻译为对显式栈数组的操作，`calln` 直接内联为 `aetrt_native` 调用，函数间调用直接 C 调用，消除解释器的取指/分发开销。`.oat` 是标准 ELF 可执行文件，但命名沿用 ART 的 "oat" 概念。
 

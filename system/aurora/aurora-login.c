@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <dirent.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
 #include "../common/ui.h"
@@ -127,7 +129,25 @@ launch:;
     setenv("USER", nm, 1);
     setenv("LOGNAME", nm, 1);
     setenv("AETHER_USER", nm, 1);
-    if (geteuid() == 0) { setgid(uid); setuid(uid); }
+    if (geteuid() == 0) {
+        /* Security: display + input devices are root-only by default; hand them to the
+         * logged-in desktop user right before dropping privileges (0600 owned by uid). */
+        static const char *devs[] = { "/dev/fb0", "/dev/dri/card0", "/dev/dri/card1", "/dev/tty0", NULL };
+        for (int di = 0; devs[di]; di++) { chown(devs[di], uid, uid); chmod(devs[di], 0600); }
+        DIR *dd = opendir("/dev/input");
+        if (dd) {
+            struct dirent *de;
+            while ((de = readdir(dd))) {
+                if (strncmp(de->d_name, "event", 5) != 0) continue;
+                char dp[160];
+                snprintf(dp, sizeof(dp), "/dev/input/%s", de->d_name);
+                chown(dp, uid, uid);
+                chmod(dp, 0600);
+            }
+            closedir(dd);
+        }
+        setgid(uid); setuid(uid);
+    }
     if (chdir(home) != 0) { /* keep cwd */ }
     execl("/usr/bin/aurora-desktop", "aurora-desktop", (char *)NULL);
     execl("/system/bin/aurora-desktop", "aurora-desktop", (char *)NULL);

@@ -174,7 +174,7 @@ static int func_idx(const char *name) {
     if (nfunc >= 4096) die(cur()->line, "too many functions");
     funcs = (Func *)realloc(funcs, sizeof(Func) * (size_t)(nfunc + 1));
     memset(&funcs[nfunc], 0, sizeof(Func));
-    strcpy(funcs[nfunc].name, name);
+    snprintf(funcs[nfunc].name, sizeof(funcs[nfunc].name), "%s", name);
     funcs[nfunc].nparams = 0;
     return nfunc++;
 }
@@ -242,7 +242,7 @@ static int add_local(const char *name, int ty, int line) {
     int li = find_local(name);
     if (li >= 0) return locals[li].slot;
     if (nlocals >= 250) die(line, "too many local variables");
-    strcpy(locals[nlocals].name, name);
+    snprintf(locals[nlocals].name, sizeof(locals[nlocals].name), "%s", name);
     locals[nlocals].type = ty;
     locals[nlocals].slot = nlocals;
     return nlocals++;
@@ -771,7 +771,7 @@ static void parse_global(int ty) {
         int alen = (int)cur()->val; next();
         expect("]");
         globals = (Global *)realloc(globals, sizeof(Global) * (size_t)(nglob + 1));
-        strcpy(globals[nglob].name, name);
+        snprintf(globals[nglob].name, sizeof(globals[nglob].name), "%s", name);
         globals[nglob].type = TY_INT;
         globals[nglob].idx = nglob;
         int gidx = nglob++;
@@ -782,7 +782,7 @@ static void parse_global(int ty) {
         return;
     }
     globals = (Global *)realloc(globals, sizeof(Global) * (size_t)(nglob + 1));
-    strcpy(globals[nglob].name, name);
+    snprintf(globals[nglob].name, sizeof(globals[nglob].name), "%s", name);
     globals[nglob].type = ty;
     globals[nglob].idx = nglob;
     int gidx = nglob++;
@@ -813,7 +813,7 @@ static void build_init_function(void) {
     int fi = nfunc;
     funcs = (Func *)realloc(funcs, sizeof(Func) * (size_t)(nfunc + 1));
     memset(&funcs[fi], 0, sizeof(Func));
-    strcpy(funcs[fi].name, "__init__");
+    snprintf(funcs[fi].name, sizeof(funcs[fi].name), "%s", "__init__");
     funcs[fi].defined = 1;
     nfunc++;
     g_out = &funcs[fi];

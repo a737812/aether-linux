@@ -1,6 +1,6 @@
 # Aether Linux 架构设计
 
-版本 2.5.0 "Quasar"
+版本 2.6.1 "Nebula"
 
 ## 1. 总览
 
@@ -95,6 +95,58 @@
 - 明确不做 / 跳过：硬件音频输出、Android APK 内直接运行真实 `.axp/.asp`（由 proot / 小小容器替代）。
 
 
+## 2.6.1 "Nebula" — security hardening (audit fixes)
+
+- **aetherd control plane**: `/run/aetherd.sock` is 0600 root:root, `/run` is 0755; `handle_client()`
+  reads `SO_PEERCRED`: `start/stop/runlevel/unlock-bootloader/relock-bootloader/soft-reboot` require
+  uid 0; `reboot/poweroff/perm-set/apphome` allow uid 0 or 2000-9999 (desktop user); sandbox app uids
+  (10000+) get read-only `status/ping/list/bl-status`. Display/input devices (`fb0`, `dri/card*`,
+  `input/event*`, `console`, `tty0/1`) default to 0600 root and are chowned to the logged-in user by
+  `aurora-login` just before `setuid()`.
+- **Browser**: `fetch_url()` forks and `execvp()`s curl/wget with an argv array (no shell); `-k` and
+  `--no-check-certificate` are gone. **Runtime**: `NAT_EXEC_CMD` is disabled (`aetrt.c` returns -1).
+- **aet**: RSA-2048-only signatures (legacy HMAC removed); `install_file()` requires `<pkg>.sig`
+  (dev bypass `AETHER_ALLOW_UNSIGNED=1`); hooks run from `mkstemp` files in a 0700 dir; package names
+  and archive member paths are validated; `aet remove` purges `.apps/<pkg>`, `uids.db`,
+  `permissions.db`, `pkgfp.db`; `aet ab apply` verifies `<tar>.sig` and rejects `..`/absolute tar
+  members; no `system()` calls remain. `permissions.db` is written only by aetherd (`perm-set`),
+  grant lines carry the package fingerprint (`pkgfp.db`) so reinstalling a different package
+  invalidates old grants. **Desktop**: invalid package ids are refused (no uid-0 fallback).
+- **Supply chain**: `tools/repo_private.pem` was deleted and rotated (new key outside the repo,
+  GitHub secret `AETHER_REPO_PRIVATE_PEM`); `tools/repo_public.pem`, `rootfs/etc/aether/repo.pub`
+  and `DEFAULT_RSA_N` carry the new modulus. Kernel bumped to **6.6.140**. `abcc` has no unbounded
+  `strcpy`. `.apps` is 0711; app log is 0600; `uids.db` writes take `flock`.
+- Remaining known limits: SELinux still permissive by default (runtime xattr labelling cannot write
+  into a read-only `/system`), bootloader-lock checksum stays in userspace, desktop identity is not
+  unified, aetherd has no seccomp/capability drops.
+
+## 2.6.0 "Nebula" additions
+
+- **SELinux file labelling**: `tools/gen_selinux_policy.py` now emits `rootfs/etc/selinux/file_contexts`
+  (30 rules, last-match-wins: aetherd -> init_t, /bin/sh busybox toybox + aurora-term/files -> shell_t,
+  desktop components -> desktop_t, /usr/share/aether/apps + /opt + /system/apps -> app_t) and adds the
+  relabel/associate/entrypoint allows required for labelling. `aetherd`'s `selinux_label_files()` runs
+  after policy load and calls `fsetxattr("security.selinux", "system_u:object_r:<type>:s0\0")` on the
+  key binaries (failures logged, non-fatal; /system is mounted read-only so build-time labelling is the
+  next step; overlayfs xattr forwarding may refuse security.*).
+- **Aurora Browser JS engine**: `aurora-js.h` gains heap objects/arrays (literals, member/index access,
+  compound assignment, chained calls), `for..in`, `new` + `this`, ternary, `typeof`, string and array
+  methods, `Math.*`/`Number`/`Boolean`/`parseFloat`, plus `document.getElementById` /
+  `querySelector('#id')` returning a minimal DOM element whose `textContent` / `innerHTML` reads and
+  writes re-render the corresponding text lines immediately.
+- **CSS**: `.class` / `tag.class` selectors; `display:flex` (row) and `display:grid` with
+  `grid-template-columns: repeat(N,1fr)` are approximated as equal-width text columns (children of the
+  container are detected by block-level tags and re-flowed when the container closes);
+  `flex-direction:column` keeps normal vertical flow. No real pixel geometry or media queries.
+- **JPEG**: `system/aurora/aurora-jpeg.h` (header-only baseline SOF0: grey/YCbCr, 4:4:4/4:2:2/4:2:0,
+  DQT 8/16-bit, DHT, DRI restarts, multi-scan, float IDCT, triangle upsampling, fixed-point YCbCr->RGB);
+  `aurora-img.h` dispatches on `FF D8`. `tools/test_jpeg.sh` checks MAE vs Pillow, malformed inputs
+  and runs an ASan mutation fuzz pass. No progressive/CMYK/12-bit.
+- **Wi-Fi kernel config**: x86_64 and arm64 fragments enable `CONFIG_WIRELESS/CFG80211/MAC80211/
+  CFG80211_WEXT/WLAN` plus `RTL8XXXU`, `MT7601U`, `ATH9K_HTC` (x86_64 also `RTW88` 8822BE/8822CE/
+  8821CE; arm64 also `BRCMFMAC` and USB host/storage). Firmware files and SoC-specific Wi-Fi drivers
+  still depend on the target board.
+
 ## 2.5.0 "Quasar" additions
 
 - **Dual-architecture JIT**: `system/runtime/jit_x64.c` (x86_64) and `system/runtime/jit_arm64.c`
@@ -105,8 +157,7 @@
   generate `rootfs/etc/selinux/policy.conf` (kernel_t/init_t/desktop_t/shell_t/app_t/unconfined_t;
   policy version 31). `aetherd` calls `selinux_setexeccon()` (write `/proc/self/attr/exec`) before
   exec'ing desktop (`desktop_t`), root shell (`shell_t`), and `aurora-desktop` labels spawned apps
-  `app_t`. Default permissive; `selinux=enforcing` enforces. File path labelling (file_contexts)
-  remains a planned userspace addition.
+  `app_t`. Default permissive; `selinux=enforcing` enforces. File path labelling (file_contexts) was completed in 2.6.0 (see above).
 - **Aurora Browser**: `aurora-js.h` (JS subset interpreter: variables, functions/recursion,
   if/while/for, arithmetic/strings, document.write/console.log/alert, external `<script src>`),
   `aurora-img.h` (BMP 24/32, PPM P6, PNG 8-bit gray/RGB/RGBA with built-in inflate) rendered as

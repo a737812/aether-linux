@@ -39,7 +39,7 @@ out/arm64/bin/                          # arm64 用户态二进制
 out/arm64/busybox                       # 静态 arm64 busybox
 ```
 
-工作目录（可缓存、非产物）：`work/arm64/`（`dl/` 源码包、`sysroot-zlib/` 交叉 zlib、`linux-6.6.63/` 内核树、
+工作目录（可缓存、非产物）：`work/arm64/`（`dl/` 源码包、`sysroot-zlib/` 交叉 zlib、`linux-6.6.140/` 内核树、
 `busybox-1.36.1/`、`busybox-install/` applet 链接树、`host/` 打包用宿主工具、`rootfs/` 组装中的根文件系统）。
 
 ## 3. 设计要点
@@ -51,10 +51,10 @@ out/arm64/busybox                       # 静态 arm64 busybox
 arm64 二进制在 x86_64 宿主上跑不了）。所以 arm64 不走这些脚本，改为在 `build-arm64.sh` 内联
 等价且纯交叉友好的逻辑，x86_64 路径零改动、零回归风险。
 
-### 3.2 内核（Linux 6.6.63，与 x86_64 同版本同源）
+### 3.2 内核（Linux 6.6.140，与 x86_64 同版本同源）
 
 - 版本与 URL 与主仓 `scripts/build-kernel.sh` 完全一致：
-  `https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.63.tar.xz`，另加 edge.kernel.org /
+  `https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.140.tar.xz`，另加 edge.kernel.org /
   tuna / ustc 三个镜像兜底（`curl --retry 3 --retry-all-errors`）。
 - `make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig` →
   `scripts/kconfig/merge_config.sh -m .config scripts/aether-arm64.config` →
@@ -203,7 +203,7 @@ tag 触发时用 `gh release view || gh release create` 再 `gh release upload -
 | busybox `cannot find -lc` / 静态链接失败 | 同上，或 `CONFIG_STATIC` 没生效 | 看 `deps` 输出里的 `libc.a` 一行；`readelf -l busybox` 若出现 `INTERP` 说明还是动态的 |
 | aet 链接报 `zlib.h: No such file` 或 `-lz` 找不到 | 交叉 zlib 没建 / `-L` 没传 | 单跑 `bash scripts/build-arm64.sh zlib`，确认 `work/arm64/sysroot-zlib/lib/libz.a` 是 AArch64；`system` 阶段会自动补建 |
 | 链接报 `file in wrong format`、`incompatible` | 命中了宿主的 x86_64 libz | 检查 `-L…/sysroot-zlib/lib` 是否在 `CFLAGS` 里；确认 `/usr/lib/aarch64-linux-gnu/libz.so` 不存在 |
-| `kernel config check FAILED` + `CONFIG_DRM_VIRTIO_GPU` 等 | 依赖未满足（`VIRTIO`/`PCI`/`DRM`）被 kconfig 丢掉，或版本里符号改名 | 按提示 `grep -E 'DRM_VIRTIO|FBDEV|PL011|VIRTIO' work/arm64/linux-6.6.63/.config`；对照 `drivers/gpu/drm/virtio/Kconfig`；补进 `aether-arm64.config` 后 `FORCE=1` 重跑 `kernel` |
+| `kernel config check FAILED` + `CONFIG_DRM_VIRTIO_GPU` 等 | 依赖未满足（`VIRTIO`/`PCI`/`DRM`）被 kconfig 丢掉，或版本里符号改名 | 按提示 `grep -E 'DRM_VIRTIO|FBDEV|PL011|VIRTIO' work/arm64/linux-6.6.140/.config`；对照 `drivers/gpu/drm/virtio/Kconfig`；补进 `aether-arm64.config` 后 `FORCE=1` 重跑 `kernel` |
 | `merge_config.sh` 告警某符号未知 | 写了 6.6 不存在的符号（如 `CONFIG_DEVPTS_FS`） | 片段已剔除；新增符号前先在 6.6 源码里 `grep` 一下 Kconfig |
 | `initrd.cpio.gz does not contain ./sbin/init` / `cpio not installed` | 宿主缺 `cpio`，或打包管道写入失败 | `apt-get install -y cpio`；rootfs 阶段已对空/截断的 initrd 做硬断言（避免产出「合法但为空」的 initrd） |
 | QEMU 无任何串口输出 | 缺 `SERIAL_AMBA_PL011(_CONSOLE)`/`ARM_AMBA`/`ARM_GIC*`，或 `-append` 里没有 `console=ttyAMA0` | 先确认 `verify_kernel_config` 通过；再核对 `-serial file:` 与 `console=ttyAMA0,115200` |

@@ -12,6 +12,9 @@ sleep 1
 chroot "$ROOTFS" /bin/sh -c '
 set -e
 export PATH=/usr/local/bin:/usr/bin:/bin:/sbin:/usr/sbin
+# aet enforces RSA package signatures; if this repo snapshot is unsigned (local run
+# without the signing key) enable the explicit developer switch for the self-test only
+if ls /usr/share/aether/repo/*.sig >/dev/null 2>&1; then :; else export AETHER_ALLOW_UNSIGNED=1; fi
 echo "== chroot-test: $(cat /etc/aether/version)"
 abcc --help >/dev/null
 cat > /tmp/t.a <<EOF

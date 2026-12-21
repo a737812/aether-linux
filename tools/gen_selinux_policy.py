@@ -14,9 +14,12 @@ Domains:
 The kernel assigns SID "init" (PID1 + inherited children) to init_t.  aetherd
 then switches each child's exec context via /proc/self/attr/exec before execve():
 aurora-desktop -> desktop_t, /bin/sh -> shell_t, sandbox apps -> app_t.
-File path labelling (file_contexts/setfiles) is a separate userspace step —
-until then all rootfs files are unlabeled_t and per-domain isolation comes from
-the capability / process / socket rules below plus the exec transitions.
+
+File labelling: the same script writes rootfs/etc/selinux/file_contexts, the
+(path -> type) table of the key executables, and aetherd's selinux_label_files()
+applies that table at boot with setxattr("security.selinux") right after the
+policy is loaded (relabelfrom/relabelto/associate rules for init_t below).
+Files that are not listed stay unlabeled_t.
 """
 import json, os, sys
 
@@ -178,6 +181,43 @@ for cls in ["unix_stream_socket", "unix_dgram_socket", "netlink_socket", "tcp_so
 allow("app_t", "self", "security", only=["check_context", "compute_av", "compute_create"])
 w("")
 
+# ---- file labelling (file_contexts / security.selinux xattr) ----
+# aetherd's selinux_label_files() relabels the key executables at boot so that
+# every domain owns its own files instead of everything being unlabeled_t.
+# Relabelling an inode needs relabelfrom on the old label, relabelto on the new
+# one and "associate" on the filesystem (the object side mirror of what
+# selinux_setexeccon() does for processes).
+LABEL_TYPES = ["init_t", "desktop_t", "shell_t", "app_t"]
+for t in LABEL_TYPES:
+    allow("init_t", t, "file", only=["relabelfrom", "relabelto", "getattr", "setattr",
+                                     "open", "read", "write", "execute", "map"])
+    allow("init_t", t, "dir", only=["relabelfrom", "relabelto", "getattr", "setattr",
+                                    "search", "open", "read", "write", "add_name"])
+    allow("init_t", t, "lnk_file", only=["relabelfrom", "relabelto", "getattr", "read"])
+    allow("init_t", t, "filesystem", only=["associate", "getattr"])
+# the pre-labelling default (file_t / unlabeled_t) must be relabellable too
+for t in ["file_t", "unlabeled_t"]:
+    allow("init_t", t, "file", only=["relabelfrom", "relabelto"])
+    allow("init_t", t, "dir", only=["relabelfrom", "relabelto"])
+    allow("init_t", t, "filesystem", only=["associate"])
+# a domain must be able to read & execute the binaries carrying its own label
+for t in LABEL_TYPES:
+    allow(t, t, "file", only=["read", "execute", "execute_no_trans", "getattr", "open",
+                              "map", "ioctl", "lock"])
+    allow(t, t, "dir", only=["search", "getattr", "open", "read", "ioctl", "lock"])
+    allow(t, t, "lnk_file", only=["getattr", "read", "open"])
+# cross-domain exec: the desktop launches /bin/sh and sandbox apps (switching to
+# app_t/shell_t via setexeccon), app_t itself runs "/bin/sh -c <app>", and the
+# shell can start the desktop -> the *new* domain needs "entrypoint" on the
+# file, the *old* domain needs execute/read/open/map on it.
+for dom, tgt in [("desktop_t", "shell_t"), ("desktop_t", "app_t"), ("app_t", "shell_t"),
+                 ("shell_t", "desktop_t"), ("shell_t", "app_t")]:
+    allow(dom, tgt, "file", only=["entrypoint", "execute", "execute_no_trans", "read",
+                                  "getattr", "open", "map"])
+    allow(dom, tgt, "dir", only=["search", "getattr", "open", "read"])
+    allow(dom, tgt, "lnk_file", only=["getattr", "read", "open"])
+w("")
+
 # ---- unconfined_t: debugging escape hatch ----
 for t in ALL_TYPES:
     full_domain("unconfined_t", t)
@@ -215,3 +255,72 @@ conf = "\n".join(lines) + "\n"
 out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "rootfs/etc/selinux/policy.conf")
 open(out, "w").write(conf)
 print("wrote %s (%d lines, %d bytes, %d domains)" % (out, len(lines), len(conf), len(DOMAINS)))
+
+# ---------------------------------------------------------------------------
+# file_contexts: which path (or path regex) carries which type.
+# Format: "<path-or-regex> <type>" (2 columns, the type is expanded to the full
+# "system_u:object_r:<type>:s0" context when it is written to security.selinux).
+# aetherd's selinux_label_files() applies the literal paths at boot; the regex
+# entries document the layout (and are usable by setfiles/restorecon).
+# Order matters: catch-all patterns first, specific overrides last (libselinux
+# keeps the last matching line).
+FILE_CONTEXTS = [
+    ("# Generic patterns come FIRST: libselinux walks the specs in reverse order, so the"
+     " LAST matching line wins and the specific overrides below take precedence.", None),
+    ("# --- any other built-in Aurora GUI component -> desktop_t ---", None),
+    ("/system/aurora/aurora-.*", "desktop_t"),
+    ("/system/bin/aurora-[^/]*", "desktop_t"),         # real install path (mkrootfs.sh)
+    ("/usr/bin/aurora-[^/]*", "desktop_t"),            # /usr/bin holds symlinks to /system/bin
+    ("# --- app_t: sandboxed / third-party applications ---", None),
+    ("/system/apps(/.*)?", "app_t"),
+    ("/usr/apps(/.*)?", "app_t"),
+    ("/opt(/.*)?", "app_t"),
+    ("/usr/share/aether/apps(/.*)?", "app_t"),         # real install path (system/aet/aet.c)
+
+    ("# --- init: PID 1 (aetherd) -> init_t ---", None),
+    ("/sbin/aetherd", "init_t"),                       # real install path (scripts/mkrootfs.sh)
+    ("/system/init/aetherd", "init_t"),
+    ("/usr/bin/aetherd", "init_t"),
+
+    ("# --- shell_t: root shell + terminal/file manager front-ends ---", None),
+    ("/bin/sh", "shell_t"),
+    ("/bin/busybox", "shell_t"),
+    ("/bin/toybox", "shell_t"),
+    ("/usr/bin/sh", "shell_t"),
+    ("/usr/bin/busybox", "shell_t"),
+    ("/system/aurora/aurora-term", "shell_t"),
+    ("/system/aurora/aurora-files", "shell_t"),
+    ("/system/bin/aurora-term", "shell_t"),            # real install path
+    ("/system/bin/aurora-files", "shell_t"),
+    ("/usr/bin/aurora-term", "shell_t"),
+    ("/usr/bin/aurora-files", "shell_t"),
+
+    ("# --- desktop_t: Aurora desktop itself ---", None),
+    ("/system/aurora/aurora-desktop", "desktop_t"),
+    ("/system/aurora/aurora-settings", "desktop_t"),
+    ("/system/aurora/aurora-browser", "desktop_t"),
+    ("/system/bin/aurora-desktop", "desktop_t"),
+    ("/system/bin/aurora-settings", "desktop_t"),
+    ("/system/bin/aurora-browser", "desktop_t"),
+    ("/usr/bin/aurora-desktop", "desktop_t"),
+    ("/usr/bin/aurora-settings", "desktop_t"),
+    ("/usr/bin/aurora-browser", "desktop_t"),
+]
+
+fc_lines = [
+    "# Aether Linux file_contexts - generated by tools/gen_selinux_policy.py",
+    "# Format: <path-or-regex> <type>  (type expands to system_u:object_r:<type>:s0)",
+    "# Literal paths are applied at boot by aetherd's selinux_label_files() with",
+    "# setxattr(\"security.selinux\"); keep both tables in sync.",
+]
+for path, t in FILE_CONTEXTS:
+    if t is None:
+        fc_lines.append("")
+        fc_lines.append(path)
+    else:
+        fc_lines.append("%-32s %s" % (path, t))
+fc = "\n".join(fc_lines) + "\n"
+fc_out = os.path.join(os.path.dirname(out) or ".", "file_contexts")
+open(fc_out, "w").write(fc)
+nfc = sum(1 for p, t in FILE_CONTEXTS if t is not None)
+print("wrote %s (%d entries, %d bytes)" % (fc_out, nfc, len(fc)))

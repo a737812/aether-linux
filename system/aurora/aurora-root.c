@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/stat.h>
 #include <dirent.h>
 #include "../common/ui.h"
@@ -72,11 +74,31 @@ static int root_granted(const char *pkg) {
     return ok;
 }
 
+/* permissions.db is owned by root: ask aetherd (desktop user only accepted) */
+static int aetherd_perm(const char *pkg, int on) {
+    if (strcmp(perm_db, PERM_DB) != 0) return -1; /* test override: plain file */
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof(a));
+    a.sun_family = AF_UNIX;
+    snprintf(a.sun_path, sizeof(a.sun_path), "/run/aetherd.sock");
+    if (connect(fd, (struct sockaddr *)&a, sizeof(a)) != 0) { close(fd); return -1; }
+    char c[240];
+    snprintf(c, sizeof(c), "perm-set %s root %d", pkg, on);
+    ssize_t w = write(fd, c, strlen(c));
+    char rb[64];
+    ssize_t r = read(fd, rb, sizeof(rb) - 1);
+    close(fd);
+    return (w > 0 && r > 0 && strncmp(rb, "ok", 2) == 0) ? 0 : -1;
+}
 static void grant_root(const char *pkg) {
+    if (aetherd_perm(pkg, 1) == 0) return;
     FILE *f = fopen(perm_db, "a");
-    if (f) { fprintf(f, "%s|root|1\n", pkg); fclose(f); }
+    if (f) { fprintf(f, "%s|root|1|\n", pkg); fclose(f); }
 }
 static void revoke_root(const char *pkg) {
+    if (aetherd_perm(pkg, 0) == 0) return;
     FILE *f = fopen(perm_db, "r");
     if (!f) return;
     static char keep[4096];

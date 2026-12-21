@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests for v2.5.0 additions: GUI input/list controls (JIT + interpreter),
+# Tests for v2.6.1 additions: GUI input/list controls (JIT + interpreter),
 # browser CSS/image/JS engines, and hardware audio output.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,6 +29,26 @@ PY
 gcc -O2 -w -o "$OUT/bparse" "$ROOT/tools/tests/browser_parse_test.c" \
     "$ROOT/system/common/ui.c" "$ROOT/system/common/agp_client.c" -lm || fail=1
 if "$OUT/bparse" "$OUT/test.png"; then echo "  browser parse: OK"; else echo "FAIL: browser parse"; fail=1; fi
+
+echo "== Browser v2.6 (JS objects/arrays + DOM, CSS flex/grid, JPEG) =="
+gcc -O2 -w -o "$OUT/bv26" "$ROOT/tools/tests/browser_v26_test.c" \
+    "$ROOT/system/common/ui.c" "$ROOT/system/common/agp_client.c" -lm || fail=1
+if (cd "$ROOT" && "$OUT/bv26"); then echo "  browser v2.6: OK"; else echo "FAIL: browser v2.6"; fail=1; fi
+
+echo "== SELinux file_contexts / labelling =="
+if [ -s "$ROOT/rootfs/etc/selinux/file_contexts" ] \
+   && grep -q "desktop_t" "$ROOT/rootfs/etc/selinux/file_contexts" \
+   && grep -q "shell_t" "$ROOT/rootfs/etc/selinux/file_contexts" \
+   && grep -q "init_t" "$ROOT/rootfs/etc/selinux/file_contexts" \
+   && grep -q "app_t" "$ROOT/rootfs/etc/selinux/file_contexts" \
+   && grep -q "selinux_label_files" "$ROOT/system/init/aetherd.c"; then
+    echo "  file_contexts: OK"
+else
+    echo "FAIL: SELinux file_contexts"; fail=1
+fi
+
+echo "== JPEG baseline decoder =="
+if bash "$ROOT/tools/test_jpeg.sh" >"$OUT/jpeg.log" 2>&1; then echo "  jpeg: OK"; else echo "FAIL: jpeg"; tail -30 "$OUT/jpeg.log"; fail=1; fi
 
 echo "== Audio (ALSA raw ioctl) =="
 gcc -O2 -w -o "$OUT/aurora-audio" "$ROOT/system/aurora/aurora-audio.c" -lm || fail=1

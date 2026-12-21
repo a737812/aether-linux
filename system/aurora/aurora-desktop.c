@@ -9,6 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <errno.h>
 #include <signal.h>
 #include <time.h>
@@ -616,8 +617,51 @@ static void load_apps(void) {
     }
     closedir(d);
 }
+/* Send a single command to aetherd (root) and return 0 if it answered "ok".
+ * Used for operations the desktop (uid 2000) is not allowed to do on files it
+ * does not own: permission database updates and app home creation. */
+static int aetherd_cmd(const char *cmd) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof(a));
+    a.sun_family = AF_UNIX;
+    snprintf(a.sun_path, sizeof(a.sun_path), "/run/aetherd.sock");
+    if (connect(fd, (struct sockaddr *)&a, sizeof(a)) != 0) { close(fd); return -1; }
+    ssize_t w = write(fd, cmd, strlen(cmd));
+    char rb[160];
+    ssize_t r = read(fd, rb, sizeof(rb) - 1);
+    close(fd);
+    if (w <= 0 || r <= 0) return -1;
+    rb[r] = 0;
+    return strncmp(rb, "ok", 2) == 0 ? 0 : -1;
+}
+/* /var/lib/aet/pkgfp.db: <pkg>|<sha256-of-package> written by aet install */
+static int pkg_fp(const char *pkg, char *out, size_t osz) {
+    if (osz) out[0] = 0;
+    FILE *f = fopen("/var/lib/aet/pkgfp.db", "r");
+    if (!f) return -1;
+    char line[256];
+    int found = -1;
+    while (fgets(line, sizeof(line), f)) {
+        char *b = strchr(line, '|');
+        if (!b) continue;
+        *b = 0;
+        if (strcmp(line, pkg) == 0) {
+            size_t l = strlen(b + 1);
+            while (l > 0 && (b[1 + l - 1] == '\n' || b[1 + l - 1] == '\r')) b[1 + (--l)] = 0;
+            snprintf(out, osz, "%s", b + 1);
+            found = 0;
+            break;
+        }
+    }
+    fclose(f);
+    return found;
+}
 /* /var/lib/aet/uids.db: <pkgid>|<uid>, uids allocated from 10000 */
 static int pkg_uid(const char *pkg) {
+    int lfd = open("/var/lib/aet/uids.db", O_RDWR | O_CREAT, 0644);
+    if (lfd >= 0) flock(lfd, LOCK_EX);
     FILE *f = fopen("/var/lib/aet/uids.db", "r");
     char line[160];
     int uid = 0, maxu = 9999;
@@ -632,17 +676,21 @@ static int pkg_uid(const char *pkg) {
         }
         fclose(f);
     }
-    if (uid) return uid;
-    uid = maxu + 1;
-    if (uid > 19999) uid = 10000;
-    f = fopen("/var/lib/aet/uids.db", "a");
-    if (f) { fprintf(f, "%s|%d\n", pkg, uid); fclose(f); }
+    if (!uid) {
+        uid = maxu + 1;
+        if (uid > 19999) uid = 10000;
+        f = fopen("/var/lib/aet/uids.db", "a");
+        if (f) { fprintf(f, "%s|%d\n", pkg, uid); fclose(f); }
+    }
+    if (lfd >= 0) { flock(lfd, LOCK_UN); close(lfd); }
     return uid;
 }
 static int perm_granted(const char *pkg, const char *perm) {
     FILE *f = fopen("/var/lib/aet/permissions.db", "r");
     if (!f) return 0;
-    char line[200];
+    char curfp[80];
+    int havefp = (pkg_fp(pkg, curfp, sizeof(curfp)) == 0);
+    char line[256];
     int ok = 0;
     while (fgets(line, sizeof(line), f)) {
         char *b1 = strchr(line, '|');
@@ -651,8 +699,18 @@ static int perm_granted(const char *pkg, const char *perm) {
         char *b2 = strchr(b1 + 1, '|');
         if (!b2) continue;
         *b2 = 0;
+        char *b3 = strchr(b2 + 1, '|');
+        char *stored = "";
+        if (b3) { *b3 = 0; stored = b3 + 1; }
         int val = atoi(b2 + 1);
-        if (val && (strcmp(line, pkg) == 0 || strcmp(line, "*") == 0) && strcmp(b1 + 1, perm) == 0) { ok = 1; break; }
+        if (!val) continue;
+        int pmatch = (strcmp(line, pkg) == 0) || (strcmp(line, "*") == 0);
+        if (!pmatch || strcmp(b1 + 1, perm) != 0) continue;
+        if (strcmp(line, "*") == 0) { ok = 1; break; } /* wildcard grants are system-level */
+        /* a grant is only valid for the exact package fingerprint it was issued for */
+        size_t sl = strlen(stored);
+        while (sl > 0 && (stored[sl - 1] == '\n' || stored[sl - 1] == '\r')) stored[--sl] = 0;
+        if (havefp && stored[0] && strcmp(stored, curfp) == 0) { ok = 1; break; }
     }
     fclose(f);
     return ok;
@@ -662,10 +720,21 @@ static int root_granted(const char *pkg) {
 }
 static void perm_grant(const char *pkg, const char *perm) {
     if (perm_granted(pkg, perm)) return;
-    FILE *f = fopen("/var/lib/aet/permissions.db", "a");
-    if (f) { fprintf(f, "%s|%s|1\n", pkg, perm); fclose(f); }
+    /* permissions.db is root-owned: ask aetherd to record the grant (bound to the
+     * current package fingerprint). Only the desktop user (uid 2000) is accepted. */
+    char cmd[240];
+    snprintf(cmd, sizeof(cmd), "perm-set %s %s 1", pkg, perm);
+    if (aetherd_cmd(cmd) == 0) return;
+    if (geteuid() == 0) {
+        FILE *f = fopen("/var/lib/aet/permissions.db", "a");
+        if (f) { fprintf(f, "%s|%s|1|\n", pkg, perm); fclose(f); }
+    }
 }
 static void perm_revoke(const char *pkg, const char *perm) {
+    char cmd[240];
+    snprintf(cmd, sizeof(cmd), "perm-set %s %s 0", pkg, perm);
+    if (aetherd_cmd(cmd) == 0) return;
+    if (geteuid() != 0) return;
     FILE *f = fopen("/var/lib/aet/permissions.db", "r");
     if (!f) return;
     static char keep[4096];
@@ -728,15 +797,23 @@ static void launch_raw(const char *exec, const char *pkg) {
         int safe = 1;
         for (const char *q = pkg; *q; q++)
             if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') || *q == '.' || *q == '_' || *q == '-')) safe = 0;
-        if (safe) {
-            snprintf(apphome, sizeof(apphome), "/home/aether/.apps/%s", pkg);
-            char cmd[420];
-            snprintf(cmd, sizeof(cmd), "mkdir -p '%s' && chown %d:%d '%s' && chmod 0700 '%s'", apphome, uid, uid, apphome, apphome);
-            int r = system(cmd);
-            (void)r;
-        } else {
-            uid = 0;
-            snprintf(apphome, sizeof(apphome), "/home/aether");
+        if (!safe) {
+            /* Security: never fall back to the desktop identity (uid 0) for an
+             * invalid package id -- refuse to launch instead. */
+            fprintf(stderr, "aurora-desktop: refusing to launch app with invalid package id '%s'\n", pkg);
+            return;
+        }
+        snprintf(apphome, sizeof(apphome), "/home/aether/.apps/%s", pkg);
+        char hcmd[260];
+        snprintf(hcmd, sizeof(hcmd), "apphome %s %d", pkg, uid);
+        if (aetherd_cmd(hcmd) != 0) {
+            /* fallback for a root desktop (no aetherd): create it directly */
+            if (geteuid() == 0) {
+                mkdir("/home/aether", 0755);
+                mkdir("/home/aether/.apps", 0700);
+                chmod("/home/aether/.apps", 0700);
+                if (mkdir(apphome, 0700) == 0 || errno == EEXIST) { chown(apphome, uid, uid); chmod(apphome, 0700); }
+            }
         }
         }
     }
@@ -745,7 +822,7 @@ static void launch_raw(const char *exec, const char *pkg) {
         setsid();
         int dn = open("/dev/null", O_RDONLY);
         if (dn >= 0) { dup2(dn, 0); if (dn > 2) close(dn); }
-        int lg = open("/var/log/aurora-apps.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+        int lg = open("/var/log/aurora-apps.log", O_WRONLY | O_CREAT | O_APPEND, 0600);
         if (lg >= 0) { dup2(lg, 1); dup2(lg, 2); if (lg > 2) close(lg); }
         setenv("HOME", apphome, 1);
         setenv("USER", (uid > 0) ? pkg : "aether", 1);

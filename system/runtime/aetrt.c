@@ -392,9 +392,12 @@ int64_t aetrt_native(int idx, const int64_t *a, int argc) {
         return 0;
     }
     case NAT_EXEC_CMD: {
-        const char *cmd = (const char *)(intptr_t)a[0];
-        if (!cmd) return -1;
-        return (int64_t)system(cmd);
+        /* Security (audit S3): exec_cmd allowed any .abc app to run arbitrary shell
+         * commands with no permission prompt. The native is permanently disabled;
+         * the interpreter returns an error instead of executing anything. */
+        (void)a;
+        fprintf(stderr, "aetrt: exec_cmd native is disabled (security)\n");
+        return -1;
     }
     default:
         fprintf(stderr, "aetrt: unknown native %d\n", idx);

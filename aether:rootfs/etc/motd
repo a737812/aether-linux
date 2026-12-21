@@ -1,9 +1,0 @@
-
-  AETHER LINUX 2.6.1 "Nebula"
-  ----------------------------
-  Desktop is running (Aurora Desktop).
-  aetherctl status      init control
-  aet list              installed packages
-  aet search            repositories
-  aet update            refresh remote sources (official + community)
-  abcc / avm / aot      AetherRT bytecode toolchain

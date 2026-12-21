@@ -1,6 +1,36 @@
 # Aether Linux 路线图与发布记录
 
-> 当前版本：**2.5.0 "Quasar"**。本文件按时间顺序记录每个版本**已完成**的内容与明确**不做 / 跳过**的事项。
+> 当前版本：**2.6.1 "Nebula"**。本文件按时间顺序记录每个版本**已完成**的内容与明确**不做 / 跳过**的事项。
+
+## 2.6.1 "Nebula" — 安全审计修复（S1–S6 · H1–H4 · M3/M7/M8/M9）
+
+外部安全审计发现的权限/信任边界问题已修复：
+
+- [x] **S1 aetherd 控制面**：`/run/aetherd.sock` 改 **0600 root:root**、`/run` 0755；`/dev/fb0`、`/dev/dri/card*`、`/dev/input/event*`、`/dev/console`、`/dev/tty0/1` 默认 **0600 root**（`aurora-login` 在 setuid 前 chown 给登录用户）；`handle_client()` 用 **`SO_PEERCRED`** 校验对端 uid：`start/stop/runlevel/unlock-bootloader/relock-bootloader/soft-reboot` 仅 uid 0；`reboot/poweroff/perm-set/apphome` 仅 uid 0 或 2000–9999（已登录桌面用户）；沙箱应用（10000+）只能读 `status/ping/list/bl-status`
+- [x] **S2 浏览器抓取**：`fetch_url` 改为 fork + **execvp 传 argv**（不再经过 shell，消除 URL 单引号命令注入）；移除 curl `-k` 与 wget `--no-check-certificate`（证书校验失败直接报错）
+- [x] **S3 字节码 exec_cmd**：`NAT_EXEC_CMD`（native 29）**永久禁用**，解释器返回 -1 并记录日志，不再调用 `system()`
+- [x] **S4 A/B 更新**：`aet ab apply <tar>` 要求 `<tar>.sig` 的 **RSA-2048** 签名（默认拒绝未签名）；解包前 `tar -tf` 逐条检查，拒绝绝对路径与 `..` 穿越；准备/解包/覆盖/清理改为内部实现 + execvp（无 shell，manifest 不再用 `printf` 拼接）
+- [x] **S5 权限库与卸载**：`permissions.db` 只能由 aetherd（root）写入——新 socket 命令 **`perm-set <pkg> <perm> <0|1>`**（桌面用户允许、沙箱应用拒绝）；每条授权绑定**包指纹**（`/var/lib/aet/pkgfp.db`，`aet install` 写入），换包即失效；`aet remove` 连带清理 `/home/aether/.apps/<pkg>`、`uids.db`、`permissions.db`、`pkgfp.db`；Root Manager 的 grant/revoke 也改走 `perm-set`
+- [x] **S6 非法包名**：`launch_raw()` 遇到非法包 id **拒绝启动**（不再回退 uid 0 / `/home/aether`）；`aet install` 同样拒绝非法包名、绝对路径与 `..` 成员
+- [x] **H1 输入/显示设备**：全部从 0666 收窄为 0600 且只授予登录用户（见 S1）
+- [x] **H2 包验签与 hook**：`aet install` 默认要求有效的 RSA-2048 包签名（`<pkg>.sig`，仅开发开关 `AETHER_ALLOW_UNSIGNED=1` 可绕过并打印警告）；post-install hook 改用 **mkstemp 随机路径**（root-only 目录、执行后立即删除）；`aet install <url>` 同时下载 `.sig`
+- [x] **H3 仓库私钥轮换**：删除仓库内的 `tools/repo_private.pem` 并生成新 RSA-2048 密钥对（**私钥不入库**，由维护者保管 / GitHub Secret `AETHER_REPO_PRIVATE_PEM`）；`DEFAULT_RSA_N`、`rootfs/etc/aether/repo.pub`、`tools/repo_public.pem` 同步为新公钥；`tools/sign_repo.py` 去掉仓库内默认私钥路径；CI（build.yml / arm64.yml）增加「有 secret 时给 out/repo 包签名」步骤
+- [x] **H4 删除 HMAC 分支**：`aet` 的 `repo_key`/`hmac_sha256_hex`/64-hex 验签路径删除，仅保留 RSA-2048 验签；`aet sign` 改为提示使用 `tools/sign_repo.py`；`mkrootfs.sh` 不再生成 `repo.key`
+- [x] **M7 内核升级**：6.6.63 → **6.6.140**（含 GhostLock 修复；x86_64/arm64 内核配置/缓存键/workflow/文档同步）
+- [x] **M8 abcc**：所有 `strcpy` 改为带长度上界的 `snprintf`
+- [x] **M3 / M9 / 低危**：`/home/aether/.apps` 改 0711（可穿越不可枚举）；应用日志 0600；`uids.db` 写入加 `flock`；`/dev/console` 0600；`aet` 内已无 `system()` 调用
+- [x] **回归测试**：`tools/test_security.sh`（静态断言 + aet 验签/拒装/指纹/卸载行为测试），已接入 build.yml 与 arm64.yml
+- **如实保留的限制**：`/system` 只读挂载下运行时 SELinux xattr 打标会失败（需构建期 setfiles）；SELinux 仍默认 permissive、Bootloader 锁校验仍在用户态（FNV 校验和）；桌面身份（root / 2000）未完全统一到 aetherd；内置 Bootloader 应用以桌面用户运行时解锁命令会被拒绝（提示改用 root shell 的 `aetherctl unlock-bootloader`）；Wi-Fi 固件与 SoC 专用驱动取决于目标机型；`aetherd` 未启用 seccomp/能力收窄
+
+## 2.6.0 "Nebula" — SELinux 文件标签 · JS 对象/数组 + 最小 DOM · flex/grid · JPEG · Wi-Fi 驱动
+
+- [x] **SELinux 文件级标签**：`tools/gen_selinux_policy.py` 增加文件打标所需规则（`relabelfrom/relabelto`、`filesystem associate`、打标后各域读/执行及 `entrypoint`），并生成 `rootfs/etc/selinux/file_contexts`（30 条规则，遵循 libselinux「后匹配优先」，覆盖 aetherd / shell / 桌面 / 应用真实安装路径 + `/system/aurora/*`、`/system/apps`、`/opt`）；`aetherd` 新增 `selinux_label_files()`，启动时对关键文件 `fsetxattr("security.selinux", "system_u:object_r:<type>:s0\0")`（失败只记日志不致命）；`policy` 由 checkpolicy -c 31 重新编译（~65 KB）
+- [x] **Aether Browser JS 引擎扩展**：对象字面量 `{a:1}`、数组 `[1,2]`、成员/下标读写与复合赋值、链式成员访问、`for (x in obj)`、`new` + `this`、三元 `? :`、`typeof`、字符串方法（charAt/indexOf/substring/substr/slice/toUpperCase/toLowerCase/split/trim/concat）、数组方法（push/pop/shift/unshift/join/indexOf/reverse/slice）、`Math.*`、`Number`/`Boolean`/`parseFloat`；修复 `js_peek` 把 `'-'` 字符串字面量误当运算符与 for-in 单语句 off-by-one 的 bug
+- [x] **最小 DOM**：`document.getElementById`/`querySelector('#id')` 返回元素对象，`textContent` / `innerHTML` 可读可写，写入后即时重写对应文本行并重排（解析时记录带 `id` 元素的行区间；`innerHTML` 去标签处理）
+- [x] **CSS 布局扩展**：`.class` 选择器（`tag.class` 亦可）；`display:flex`（默认 row，子块按等宽文本列并排）/ `display:grid` + `grid-template-columns: repeat(N,1fr)`（每行 N 列并排）；`flex-direction: column` 保持纵向；子块边界按块级标签切分、容器闭合时重排
+- [x] **JPEG 内嵌图片解码**：新增 `system/aurora/aurora-jpeg.h`（header-only baseline SOF0：灰度/YCbCr，1/2 采样 4:4:4/4:2:2/4:2:0，DQT 8/16-bit、DHT、DRI restart、多 scan；浮点 IDCT + 三角形上采样 + 定点 YCbCr→RGB），`aurora-img.h` 的 `aimg_decode()` 自动识别 `FF D8`；`tools/test_jpeg.sh` 用 Pillow 逐像素对比（MAE < 0.4）+ 畸形输入 + ASan 模糊测试
+- [x] **Wi-Fi 内核配置**：x86_64/arm64 均启用 `CONFIG_WIRELESS/CFG80211/MAC80211/CFG80211_WEXT/WLAN` + `RTL8XXXU`/`MT7601U`/`ATH9K_HTC`/`ATH_COMMON`（x86_64 另含 `RTW88` 8822BE/8822CE/8821CE，arm64 另含 `BRCMFMAC` + USB 控制器与存储）；`build-arm64.sh` 的 `KCONFIG_REQUIRED` 增加 SOUND/SND/CFG80211/MAC80211/WLAN 校验
+- **如实保留的限制**：SELinux 文件仍为 unlabeled_t（域隔离靠进程切域+能力规则，file_contexts 留后续——见 GAPS）、JS 无 DOM/对象/数组之外的高级特性（无 class/闭包/事件）、CSS 单列布局无真 flex/grid 几何、图片不含 JPEG、Wi-Fi 硬件驱动取决于内核配置与目标机型（2.6.0 已把内核驱动配置补齐并支持 JPEG、JS 对象数组与最小 DOM、flex/grid 文本列近似，上述限制中仍存在的是：SELinux 运行时打标受只读 /system 与 overlayfs 限制、JS 无事件/class/闭包、CSS 无像素几何/媒体查询、JPEG 不含 progressive/CMYK、Wi-Fi 固件与 SoC 专用驱动取决于机型）
 
 ## 2.5.0 "Quasar" — 全架构 JIT · 浏览器引擎 · 安装器/A-B · 音频
 

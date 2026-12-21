@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="${WORK:-$ROOT/work}"
 OUT="${OUT:-$ROOT/out}"
-KVER="${KVER:-6.6.63}"
+KVER="${KVER:-6.6.140}"
 mkdir -p "$WORK/dl" "$OUT"
 
 if [ -f "$OUT/vmlinuz" ] && [ "${FORCE:-0}" != "1" ]; then

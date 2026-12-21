@@ -12,12 +12,12 @@
 #   (default: all)
 #
 # Environment knobs:
-#   WORK=out-of-tree work dir   OUT=artifact dir   KVER=6.6.63   BBVER=1.36.1
+#   WORK=out-of-tree work dir   OUT=artifact dir   KVER=6.6.140   BBVER=1.36.1
 #   ZLIBVER=1.3.1  CROSS=aarch64-linux-gnu-  CC=${CROSS}gcc  JOBS=$(nproc)
 #   FORCE=1 rebuild even if outputs exist   SMOKE_TIMEOUT=180
 #   SMOKE_NIC=1 attach a virtio-net-pci NIC   SMOKE_SCREENSHOT=1 best effort
 #   PREINSTALL=1 install the example .asp/.axp into the rootfs (via host aet)
-#   QEMU=qemu-system-aarch64   AETHER_VERSION=2.5.0
+#   QEMU=qemu-system-aarch64   AETHER_VERSION=2.6.1
 #
 # Host packages expected (see .github/workflows/arm64.yml):
 #   build-essential bison flex bc libssl-dev libelf-dev libncurses-dev cpio
@@ -31,7 +31,7 @@ WORK="${WORK:-$ROOT/work/arm64}"
 OUT="${OUT:-$ROOT/out/arm64}"
 CROSS="${CROSS:-aarch64-linux-gnu-}"
 CC="${CC:-${CROSS}gcc}"
-KVER="${KVER:-6.6.63}"
+KVER="${KVER:-6.6.140}"
 BBVER="${BBVER:-1.36.1}"
 ZLIBVER="${ZLIBVER:-1.3.1}"
 JOBS="${JOBS:-$( (nproc 2>/dev/null || echo 2) )}"
@@ -41,7 +41,7 @@ SMOKE_NIC="${SMOKE_NIC:-1}"
 SMOKE_SCREENSHOT="${SMOKE_SCREENSHOT:-1}"
 PREINSTALL="${PREINSTALL:-1}"
 QEMU="${QEMU:-qemu-system-aarch64}"
-AETHER_VERSION="${AETHER_VERSION:-2.5.0}"
+AETHER_VERSION="${AETHER_VERSION:-2.6.1}"
 KFRAG="${KFRAG:-$ROOT/scripts/aether-arm64.config}"
 
 SYSROOT="${SYSROOT:-/usr/aarch64-linux-gnu}"
@@ -199,6 +199,8 @@ KCONFIG_REQUIRED=(
   FB FRAMEBUFFER_CONSOLE FONT_SUPPORT FONT_8x16
   INPUT_EVDEV
   NET INET UNIX PACKET NETDEVICES
+  SOUND SND SND_PCM SND_SOC SND_SIMPLE_CARD
+  WIRELESS CFG80211 MAC80211 WLAN
   BINFMT_ELF BINFMT_SCRIPT
 )
 # symbol -> hint, used when a symbol is missing from the final .config
@@ -434,10 +436,10 @@ packages_build() {
     echo "$1|$2|$3|$4|$5|$sum"
   }
   {
-    [ -f "$repo/hello.axp" ]          && idx_line hello application 2.5.0 "Hello from Aether bytecode (bytecode app)" hello.axp
-    [ -f "$repo/fib.axp" ]            && idx_line fib application 2.5.0 "Fibonacci numbers via AetherRT bytecode" fib.axp
-    [ -f "$repo/native-hello.axp" ]   && idx_line native-hello application 2.5.0 "Native ELF application with AGP window" native-hello.axp
-    [ -f "$repo/aether-welcome.asp" ] && idx_line aether-welcome software 2.5.0 "Aether Linux welcome command-line tool" aether-welcome.asp
+    [ -f "$repo/hello.axp" ]          && idx_line hello application 2.6.1 "Hello from Aether bytecode (bytecode app)" hello.axp
+    [ -f "$repo/fib.axp" ]            && idx_line fib application 2.6.1 "Fibonacci numbers via AetherRT bytecode" fib.axp
+    [ -f "$repo/native-hello.axp" ]   && idx_line native-hello application 2.6.1 "Native ELF application with AGP window" native-hello.axp
+    [ -f "$repo/aether-welcome.asp" ] && idx_line aether-welcome software 2.6.1 "Aether Linux welcome command-line tool" aether-welcome.asp
     true
   } > "$repo/index.txt"
   log "packages: $(ls "$repo" | tr '\n' ' ')"

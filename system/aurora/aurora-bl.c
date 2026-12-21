@@ -34,6 +34,17 @@ static void run_ctl(const char *cmd) {
     confirm = 0;
     read_state();
     snprintf(msg, sizeof(msg), "%s", unlocked ? "Bootloader is now UNLOCKED (data preserved)" : "Bootloader is now LOCKED");
+    /* aetherd only accepts unlock-bootloader from uid 0 (security audit S1):
+     * when running as the desktop user the command is refused, tell the user. */
+    {
+        FILE *of = fopen("/tmp/aurora-bl.out", "r");
+        if (of) {
+            char ob[200];
+            if (fgets(ob, sizeof(ob), of) && strstr(ob, "permission denied"))
+                snprintf(msg, sizeof(msg), "Root required: run 'aetherctl' in a root shell (shell runlevel)");
+            fclose(of);
+        }
+    }
 }
 
 static void fit(int x, int y, unsigned int c, const char *s, int maxw) {

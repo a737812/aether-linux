@@ -1,6 +1,8 @@
 /* aurora-img.h — self-contained inline image decoder for Aether Browser.
- * Decodes BMP (24/32-bit), PPM (P6) and PNG (8-bit gray/RGB/RGBA, non-interlaced)
- * into a flat RGB buffer without external libraries (includes a tiny inflate). */
+ * Decodes BMP (24/32-bit), PPM (P6), PNG (8-bit gray/RGB/RGBA, non-interlaced)
+ * and baseline JPEG (SOF0, 8-bit; gray and YCbCr 4:4:4/4:2:2/4:2:0)
+ * into a flat RGB buffer without external libraries (includes a tiny inflate).
+ * JPEG support lives in aurora-jpeg.h (included below, after AImg). */
 #ifndef AURORA_IMG_H
 #define AURORA_IMG_H
 #include <stdio.h>
@@ -9,6 +11,9 @@
 
 typedef struct { int w, h; unsigned char *rgb; } AImg;
 static void aimg_free(AImg *im) { if (!im) return; if (im->rgb) free(im->rgb); im->rgb = NULL; im->w = im->h = 0; }
+
+/* Baseline JPEG decoder (own include guard, does not depend on AImg). */
+#include "aurora-jpeg.h"
 
 /* ---------------- tiny inflate (raw deflate, RFC 1951) ---------------- */
 typedef struct { const unsigned char *src; size_t len, pos; unsigned int buf; int bits; } InBits;
@@ -276,6 +281,12 @@ static int aimg_decode(const unsigned char *d, size_t n, AImg *out) {
     if (n >= 2 && d[0] == 'B' && d[1] == 'M') return decode_bmp(d, n, out);
     if (n >= 2 && d[0] == 'P' && d[1] == '6') return decode_ppm(d, n, out);
     if (n >= 8 && d[0] == 137 && d[1] == 'P') return decode_png(d, n, out);
+    if (n >= 3 && d[0] == 0xFF && d[1] == 0xD8) {
+        unsigned char *rgb = NULL; int w = 0, h = 0;
+        if (!jpeg_decode_rgb(d, n, &rgb, &w, &h)) return 0;
+        out->w = w; out->h = h; out->rgb = rgb;
+        return 1;
+    }
     return 0;
 }
 static int aimg_load_file(const char *path, AImg *out) {
