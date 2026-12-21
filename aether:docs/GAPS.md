@@ -1,0 +1,62 @@
+# Aether Linux 缺口对照：Android · 主流发行版
+
+> 目标：**只补缺点，只学他们好的地方，不学坏的。**
+> 不学 Android 的预装广告 / 行为遥测 / 封闭组件；不学传统发行版的分裂包体系、臃肿依赖、默认不友好的桌面。
+> 当前版本 **2.6.0 "Nebula"**（详见 `docs/ROADMAP.md`）。
+
+## 已补齐的长处（Aether 已具备）
+
+| 能力 | Android | 主流 Linux 发行版 | Aether Linux |
+|---|---|---|---|
+| 自研 init / 服务监管 | ✓ init | systemd / openrc | ✓ `aetherd` + `aetherctl`（服务监管、runlevel、soft-reboot、模块） |
+| 包管理 + 仓库 | Play Store / APK | apt / dnf / pacman | ✓ `aet`（`.asp` / `.axp`）+ 官方/社区双仓库 |
+| 包 / 仓库签名 | APK v2/v3 | 仓库签名 | ✓ **2.1.0/2.6.0** RSA-2048 PKCS#1 v1.5 / SHA-256 验签（兼容旧 HMAC） |
+| 应用运行时 | ART | 原生 ELF | ✓ 原生 + 自研 **AetherRT**（`.abc` / `avm` 解释器 + **x86_64 与 ARM64 机器码 JIT** / `aot` / `abcc` / `abcasm`） |
+| 字节码 JIT | ART JIT/AOT | — | ✓ **2.5.0** 函数级原生 x86_64 JIT（`jit_x64.c`）+ **ARM64 JIT**（`jit_arm64.c`，`test_jit_arm64.sh` 在 qemu-aarch64 验证），安装期 `aot` 保留；两个架构能力一致 |
+| 多语言兼容层 | Kotlin/JVM、NDK | — | ✓ **2.5.0** Java `.class` 转译（浮点/对象/StringBuilder/拼接/位运算）与 WASM 转译（字节内存/data/全局/完整控制流） |
+| 桌面环境 | launcher | GNOME / KDE / … | ✓ 自研 **Aurora Desktop**（合成器 + WM + 面板 + 启动器 + 控制中心） |
+| 显示后端 | SurfaceFlinger / DRM | DRM/KMS | ✓ **2.0.0** DRM/KMS（dumb buffer），fbdev 回退；**2.3.0** VNC/RFB 3.8 远程显示 |
+| 手机适配 | 原生 | Phosh / Plasma Mobile | ✓ Phone edition：竖屏、三键 + 全面屏手势、OSK、锁屏 |
+| 应用沙箱 + 权限 | ✓ 每应用 UID | Flatpak / 可选 | ✓ 每应用 UID（10000+）+ 首次启动权限弹窗 + `permissions.db` |
+| SELinux LSM | ✓ | ✓ | ✓ **2.5.0/2.6.0** 6 域策略（kernel_t/init_t/desktop_t/shell_t/app_t/unconfined_t）+ aetherd/desktop 自动切域 + `file_contexts` + 启动时 `security.selinux` xattr 文件打标（默认 permissive，`selinux=enforcing` 强制，`selinux=0` 关闭） |
+| Bootloader 锁 | ✓ | Secure Boot | ✓ 默认 LOCKED，官方解锁保数据，篡改擦数据 |
+| Root 管理 | 不开放 | sudo | ✓ Root Manager：按应用授权 root、模块系统、软重启/重启/关机 |
+| 应用商店 | ✓ | 各自图形商店 | ✓ Aether Store（Official / Community + 恶意软件提示 + 一键卸载） |
+| 安装包界面 | 系统安装器 | debconf / 图形安装器 | ✓ **2.5.0** 图形化系统安装器 `aurora-sysinstall`（选盘/二次确认/复制 rootfs/引导器尽力安装）+ 隐藏 Package Installer + Open with + 同意页 + 错误报告 |
+| 应用文件夹 | ✓ | GNOME 文件夹 | ✓ 拖动合并 / 面板 / Ungroup / 重命名 / 移出 / 持久化 |
+| 最近任务 | ✓ | ✓ | ✓ Recents + Clear all |
+| 控制中心 / 通知 | ✓ | ✓ | ✓ 亮度 / 8 磁贴 / 通知历史 / 勿扰 |
+| 系统更新 | ✓ OTA | ✓ | ✓ 设置内一键检查 + 安装（`aet update && aet upgrade`）；**2.5.0** A/B 双槽在线更新（`aet ab apply/rollback/switch`，aetherd 启动切换 + 连续失败自动回滚） |
+| 多用户 / 登录 | ✓ | ✓ | ✓ **2.0.0** `aurora-login`（多用户、per-user HOME、自动登录倒计时） |
+| 全盘持久化 | ✓ | ✓ | ✓ **2.0.0** overlayfs `/etc /usr /opt /root /home /var` + 持久化盘自动格式化 |
+| 锁屏 | ✓ | 登录管理器 | ✓ **1.1.0/2.1.0** 大时钟锁屏 + SHA-256 锁屏密码 |
+| 屏幕键盘（手机） | ✓ | 需输入法框架 | ✓ **1.1.0** 状态栏开关 OSK（QWERTY / 符号 / Shift / Del / Space / Enter） |
+| 中文字形 | ✓ | 取决于字体包 | ✓ **2.1.0** 7459 字 GB2312 16×16 点阵，UTF-8 渲染 |
+| 截图 / 录屏 | ✓ | ✓ | ✓ F12/SysRq 截图；**2.0.0** F11 录屏（PPM 帧序列） |
+| 网络 | ✓ | ✓ | ✓ virtio-net/e1000 + udhcpc；设置 Network 页可编辑静态 IP / 掩码 / 网关 / DNS / Wi-Fi SSID+密码并保存 `/etc/aether/net.conf`（DHCP/静态/Wi-Fi） |
+| 日志诊断 | adb logcat | dmesg / journal | ✓ `aetherctl` + `/var/log/*` + **2.0.0** 日志查看器 |
+| 自研浏览器 | Chrome | Firefox / … | ✓ Aether Browser（自研引擎：HTML/CSS 标签+类+内联样式、flex/grid 文本列近似、BMP/PPM/PNG/JPEG 图片解码渲染、JS 子集含对象/数组/最小 DOM、表单、cookie jar、书签） |
+| 音频输出 | AudioFlinger / PipeWire | ALSA / PipeWire | ✓ **2.5.0** 内核 ALSA（HDA/SoC/USB）+ `aurora-audio` 原始 ioctl 播放，按系统音量缩放，设置页试听 |
+| GUI 控件库 | 系统控件 | GTK/Qt | ✓ 字节码原生按钮 + 输入框 `gui_input` + 列表 `gui_list`/`gui_list_item` |
+| 容器 / 跨平台体验 | — | 各种容器 | ✓ **2.3.0** arm64 proot rootfs、Termux 一键脚本、TUR 社区包、Aether 版小小容器 |
+
+## 仍未覆盖的缺口（如实列出）
+
+| 缺口 | Android / 发行版做法 | Aether 现状 | 说明 |
+|---|---|---|---|
+| SELinux 文件级标签 | file_contexts + setfiles，按路径分型 | **2.6.0** 生成 `rootfs/etc/selinux/file_contexts`，aetherd `selinux_label_files()` 启动时给关键文件写 `security.selinux` xattr（permissive/enforcing 均可）；未递归打标子目录、未在 enforcing 的 qemu 实测 | `setfiles` 批量打标 / 构建期打标留后续；注意 `/system` 只读挂载时运行时打标会失败，需构建期打标 |
+| 浏览器 JS 完整性 | 完整 ECMAScript + DOM | JS 子集已含对象/数组/成员方法/for..in/`new`+`this`/Math/字符串与数组方法；DOM 仅 `getElementById` + `textContent`/`innerHTML`（即时重绘） | 无 class/prototype/闭包/正则/Promise；无 createElement/appendChild/addEventListener/事件循环，后续迭代 |
+| CSS 布局完整性 | Flex/Grid/定位/媒体查询 | **2.6.0** 支持 `.class` 选择器；`display:flex`（row）/`display:grid` + `grid-template-columns` 以**等宽文本列并排**近似；`flex-direction:column` 保持纵向流 | 无像素级几何、`flex-wrap`/`justify-content`/`align-items`/媒体查询/`position`，后续迭代 |
+| 图片格式 | WebP/GIF/AVIF/JPEG | **2.6.0** 增加 **JPEG baseline**（SOF0，8-bit，灰度/YCbCr，4:4:4/4:2:2/4:2:0，DQT/DHT/DRI restart，16-bit DQT）；连同 BMP/PPM/PNG | 不支持 progressive JPEG / CMYK / 12-bit；无 WebP/GIF/AVIF |
+| float/double 精确 IEEE 语义 | 硬件 FPU | Java 转译用 1e-6 定点 | 后续迭代（可接 AetherRT 浮点类型） |
+| 安装器引导器 | grub/systemd-boot | 有 extlinux/grub 时自动安装，否则仅拷贝内核到 /boot | 取决于 live 环境工具 |
+| 硬件 Wi-Fi 驱动 | 厂商/内核驱动 | **2.6.0** 内核配置已启用 cfg80211/mac80211 + 常见 USB/PCI 驱动（rtl8xxxu/rtw88/mt7601u/ath9k_htc，arm64 另含 brcmfmac + USB 控制器）；用户态 wpa_supplicant/iw | 固件文件（/lib/firmware）与手机 SoC 内嵌 Wi-Fi 驱动取决于内核配置与目标机型 |
+| Android APK 内运行真实 `.axp/.asp` | — | 改由小小容器 Aether 版 / Termux proot 真实运行 | **明确不做** |
+
+## 明确不学的
+
+- 预装商业应用 / 广告 / 行为遥测 / 账号绑定
+- 不可卸载的系统应用
+- 强制在线激活或云端依赖
+- 分裂且互不兼容的包格式（Aether 只有 `.asp` + `.axp`）
+- 默认臃肿的后台服务与依赖树

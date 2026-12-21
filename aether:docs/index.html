@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aether Linux — the Linux distro written from scratch</title>
+<meta name="description" content="Aether Linux: a from-scratch Linux distribution with its own init, package manager, ART-like runtime, Aurora Desktop, phone edition, browser and Android launcher.">
+<style>
+  :root { --bg:#0b1026; --card:#131b3d; --line:#26346b; --text:#e8ecff; --muted:#8b96c8; --cyan:#7df9ff; --blue:#5b8cff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif; }
+  a { color:var(--cyan); text-decoration:none; } a:hover { text-decoration:underline; }
+  .wrap { max-width:1040px; margin:0 auto; padding:0 20px; }
+  header { padding:72px 0 40px; text-align:center; background:radial-gradient(ellipse at top, #1a2a6b 0%, var(--bg) 60%); }
+  h1 { font-size:44px; margin:0 0 12px; letter-spacing:1px; }
+  .tag { color:var(--muted); font-size:18px; max-width:720px; margin:0 auto 28px; }
+  .btns a { display:inline-block; margin:6px; padding:12px 22px; border-radius:10px; font-weight:600; }
+  .primary { background:var(--blue); color:#fff; } .ghost { border:1px solid var(--line); color:var(--text); }
+  .shots { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; margin:32px 0; }
+  .shots figure { margin:0; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  .shots img { width:100%; display:block; } .shots figcaption { padding:8px 12px; color:var(--muted); font-size:14px; }
+  h2 { margin:48px 0 14px; font-size:26px; color:var(--cyan); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; }
+  .card h3 { margin:0 0 6px; font-size:17px; } .card p { margin:0; color:var(--muted); font-size:14px; }
+  pre { background:#0e1430; border:1px solid var(--line); border-radius:10px; padding:14px 16px; overflow-x:auto; }
+  footer { margin:56px 0 40px; text-align:center; color:var(--muted); font-size:14px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>Aether Linux</h1>
+    <p class="tag">A Linux distribution written <b>from scratch</b> above the kernel — own init, package manager,
+      ART-like runtime, <b>Aurora Desktop</b>, phone edition, browser and Android launcher.
+      Powerful · complete · smooth · for everyone and for hackers.</p>
+    <div class="btns">
+      <a class="primary" href="https://github.com/a737812/aether-linux/releases/latest">Download latest release</a>
+      <a class="ghost" href="https://github.com/a737812/aether-linux">GitHub source</a>
+      <a class="ghost" href="https://gitee.com/geeksy/aether-linux">Gitee mirror</a>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="shots">
+    <figure><img src="https://github.com/a737812/aether-linux/releases/download/v2.6.0/desktop.png" alt="Aurora Desktop"><figcaption>Desktop — Aurora Desktop on x86_64</figcaption></figure>
+    <figure><img src="https://github.com/a737812/aether-linux/releases/download/v2.6.0/mobile.png" alt="Phone edition"><figcaption>Phone edition — 3-button + gestures</figcaption></figure>
+    <figure><img src="https://github.com/a737812/aether-linux/releases/download/v2.6.0/store-phone.png" alt="Aether Store"><figcaption>Aether Store — Official / Community repos</figcaption></figure>
+  </div>
+
+  <h2>What is inside</h2>
+  <div class="grid">
+    <div class="card"><h3>aetherd (PID 1)</h3><p>Own init: mounts, device setup, service supervision, runlevels, modules, soft reboot, Bootloader lock, Unix control socket + aetherctl.</p></div>
+    <div class="card"><h3>aet package manager</h3><p>Two formats: <code>.asp</code> software packages and <code>.axp</code> app installers. Dependency resolution, local &amp; remote repos, sha256 verification, HTTPS with CA bundle, one-command upgrade.</p></div>
+    <div class="card"><h3>AetherRT + native JIT</h3><p>ART-like runtime: own <code>.abc</code> bytecode, <code>abcc</code> compiler, <code>avm</code> interpreter with a real <b>x86_64 + ARM64 machine-code JIT</b> (function-level native codegen + stack verifier + interpreter fallback), and <code>aot</code> ahead-of-time compiler (abc → C → ELF). Java &amp; WebAssembly transpilers included.</p></div>
+    <div class="card"><h3>Aurora Desktop</h3><p>Compositor, window manager, panel, launcher with folders, Control Center, Settings, Store, GUI toolkit and permission dialogs.</p></div>
+    <div class="card"><h3>Phone edition</h3><p>Portrait layout, status bar, 3-button nav + edge/gesture navigation, on-screen keyboard, lock screen, hidden package installer.</p></div>
+    <div class="card"><h3>Aether Browser engine</h3><p>Self-developed browser with HTML parsing, CSS tag/class rules + inline styles (colour/background/alignment), <b>flex/grid text-column approximation</b>, BMP/PPM/PNG/<b>JPEG baseline</b> decoding rendered inline as colour cells, JS subset (variables, functions, objects, arrays, methods, <code>for..in</code>, <code>new</code>, minimal DOM <code>getElementById</code> + <code>textContent</code>/<code>innerHTML</code>), forms, cookies, bookmarks.</p></div>
+    <div class="card"><h3>Installer, A/B OTA, audio</h3><p>Graphical system installer (<code>aurora-sysinstall</code>), A/B online updates with automatic rollback on failed boots (<code>aet ab</code> + aetherd), graphical Wi-Fi/static IP setup, and hardware audio output via raw ALSA ioctls (<code>aurora-audio</code>).</p></div>
+    <div class="card"><h3>Security model</h3><p>Per-app sandbox UIDs (10000+), first-launch permission dialogs, Root Manager (per-app root, modules), Bootloader lock with tamper wipe, SELinux LSM with 6-domain policy + <b>file_contexts / security.selinux file labelling</b> (permissive by default, <code>selinux=enforcing</code> to enforce), RSA-2048 signed repos.</p></div>
+    <div class="card"><h3>Aether Browser</h3><p>Self-developed browser: address bar + search, back/forward/reload, HTML parser (headings, lists, links, images alt), bookmarks — no third-party engine.</p></div>
+    <div class="card"><h3>Multi-architecture</h3><p>x86_64 ISO, aarch64 Image + initrd, an Android APK that boots Phone or Desktop edition inside Android, plus arm64 proot rootfs for Termux and the Aether Tiny Container app (VNC desktop).</p></div>
+  </div>
+
+  <h2>Try it in 60 seconds</h2>
+<pre># x86_64 (QEMU)
+qemu-system-x86_64 -m 512 -cdrom aether-linux-2.6.0-x86_64.iso
+
+# persistent disk (auto-formatted ext2, keeps installs across reboots)
+qemu-system-x86_64 -m 512 -cdrom aether-linux-2.6.0-x86_64.iso \
+  -drive file=aether.img,format=raw,if=virtio
+
+# aarch64
+qemu-system-aarch64 -M virt -cpu cortex-a57 -m 512 -nographic \
+  -kernel Image -initrd initrd.cpio.gz \
+  -append "console=ttyAMA0,115200 rdinit=/sbin/init" -device virtio-gpu-pci</pre>
+
+  <h2>Principled by design</h2>
+  <div class="card"><p>No preinstalled ads, no telemetry, no account lock-in, no unremovable apps. Everything ships from source through GitHub Actions:
+    kernel + BusyBox + TinyCC + all Aether components + sample packages + ISO + QEMU smoke test + release.</p></div>
+
+  <h2>Good gaps to fill</h2>
+  <div class="card"><p>We track what Android and mainstream distros do better in <a href="https://github.com/a737812/aether-linux/blob/main/docs/GAPS.md">docs/GAPS.md</a> and
+    fill only the good parts. See <a href="https://github.com/a737812/aether-linux/blob/main/docs/ROADMAP.md">docs/ROADMAP.md</a> and
+    <a href="https://github.com/a737812/aether-linux/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> to join.</p></div>
+</div>
+<footer>Aether Linux 2.6.0 "Nebula" · Apache-2.0 · <a href="https://github.com/a737812/aether-linux">github.com/a737812/aether-linux</a></footer>
+</body>
+</html>
