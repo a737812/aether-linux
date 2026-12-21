@@ -199,8 +199,8 @@ KCONFIG_REQUIRED=(
   FB FRAMEBUFFER_CONSOLE FONT_SUPPORT FONT_8x16
   INPUT_EVDEV
   NET INET UNIX PACKET NETDEVICES
-  SOUND SND SND_PCM SND_SOC SND_SIMPLE_CARD
-  WIRELESS CFG80211 MAC80211 WLAN
+  ?SOUND ?SND ?SND_PCM ?SND_SOC ?SND_SIMPLE_CARD
+  ?WIRELESS ?CFG80211 ?MAC80211 ?WLAN
   BINFMT_ELF BINFMT_SCRIPT
 )
 # symbol -> hint, used when a symbol is missing from the final .config
@@ -226,7 +226,15 @@ verify_kernel_config() { # <path to .config>
   local cfg="$1" sym missing=() bad=0
   [ -f "$cfg" ] || die "verify_kernel_config: $cfg not found"
   for sym in "${KCONFIG_REQUIRED[@]}"; do
-    if ! grep -q "^CONFIG_${sym}=y\$" "$cfg"; then
+    if [ "${sym:0:1}" = "?" ]; then
+      # ?SYM: accept =y or =m (used for features whose kconfig dependencies are
+      # modules in the defconfig, e.g. CFG80211/MAC80211 with RFKILL/CRYPTO=m)
+      local s2="${sym#\?}"
+      if ! grep -qE "^CONFIG_${s2}=[ym]\$" "$cfg"; then
+        local cur2; cur2="$(grep -E "^(# )?CONFIG_${s2}[= ]" "$cfg" | head -n1 || true)"
+        missing+=("${s2}${cur2:+ (now: ${cur2})}")
+      fi
+    elif ! grep -q "^CONFIG_${sym}=y\$" "$cfg"; then
       local cur; cur="$(grep -E "^(# )?CONFIG_${sym}[= ]" "$cfg" | head -n1 || true)"
       missing+=("${sym}${cur:+ (now: ${cur})}")
     fi
