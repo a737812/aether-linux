@@ -161,6 +161,9 @@ chmod 0755 "$ROOTFS/etc/aether/net-start.sh" "$ROOTFS/etc/aether/udhcpc.script" 
 
 # preinstall example packages (triggers install-time AOT for bytecode apps)
 export AET_ROOT="$ROOTFS" AET_REPO="$ROOTFS/usr/share/aether/repo"
+# aet enforces RSA package signatures; example packages are unsigned unless the
+# CI signing step (AETHER_REPO_PRIVATE_PEM secret) signed out/repo -> dev switch here only
+if ! ls "$ROOTFS"/usr/share/aether/repo/*.sig >/dev/null 2>&1; then export AETHER_ALLOW_UNSIGNED=1; fi
 # /usr/bin/* are symlinks into /system/bin; the host cannot follow those absolute links,
 # so point the install-time AOT step at the host-built aot binary explicitly.
 export AET_AOT="$OUT/bin/aot"

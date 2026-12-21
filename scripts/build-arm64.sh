@@ -476,6 +476,9 @@ preinstall_packages() {
   local h="$WORK/host/bin" repo="$OUT/repo" p
   [ "$PREINSTALL" = 1 ] || { log "PREINSTALL=0: skipping package preinstall"; return 0; }
   [ -x "$h/aet" ] || { warn "host aet missing: skipping package preinstall"; return 0; }
+  # aet enforces RSA package signatures; repo packages are unsigned unless the CI
+  # signing step (AETHER_REPO_PRIVATE_PEM secret) ran -> dev switch for this stage only
+  if ! ls "$repo"/*.sig >/dev/null 2>&1; then export AETHER_ALLOW_UNSIGNED=1; fi
   for p in hello.axp fib.axp native-hello.axp aether-welcome.asp; do
     [ -f "$repo/$p" ] || continue
     if AET_ROOT="$RFS" "$h/aet" install "$repo/$p"; then
