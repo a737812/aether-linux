@@ -253,6 +253,24 @@ for dom, tgt in [("desktop_t", "shell_t"), ("desktop_t", "app_t"), ("app_t", "sh
     allow(dom, tgt, "lnk_file", only=["getattr", "read", "open"])
 w("")
 
+# ---- broad object access for unprivileged domains (2.8.0 enforcing) ----
+# File labelling only covers the system tree; everything else (tmpfs, runtime
+# files, files created by other domains) stays unlabeled_t or takes the type of
+# its creator.  Creating an inode also checks  <new label>:filesystem associate
+# against the superblock SID (unlabeled_t), so without these rules even
+# bind()ing a unix socket fails with EACCES.  Domain isolation is enforced by
+# the capability / process / socket rules above; file access is coarse on
+# purpose so desktop, shells and apps can create, open, execute and replace
+# files.  (/system is read-only at the VFS level anyway.)
+for dom in ["desktop_t", "shell_t", "app_t"]:
+    for t in ALL_TYPES:
+        if t == "kernel_t":
+            continue
+        for cls in ["file", "dir", "lnk_file", "fifo_file", "sock_file",
+                    "chr_file", "blk_file", "filesystem"]:
+            allow(dom, t, cls)
+w("")
+
 # ---- unconfined_t: debugging escape hatch ----
 for t in ALL_TYPES:
     full_domain("unconfined_t", t)

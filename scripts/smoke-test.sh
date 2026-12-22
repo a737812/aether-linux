@@ -33,6 +33,7 @@ wait_ready() { # $1=serial log
   done
   echo "SMOKE TEST FAILED: AURORA_READY not seen in $1"
   tail -n 60 "$1" 2>/dev/null || true
+  grep -E "avc: *denied" "$1" 2>/dev/null | head -n 15 || true
   kill "$QPID" 2>/dev/null || true
   exit 1
 }
