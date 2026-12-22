@@ -247,10 +247,12 @@ static void selinux_label_files(void);
  * kernel LSM (/sys/fs/selinux/load). Default mode is permissive; boot with
  * selinux=enforcing to enforce, or selinux=0 to skip loading entirely. */
 static void selinux_init(void) {
-    if (access("/sys/fs/selinux", F_OK) != 0) {
-        mkdir("/sys/fs/selinux", 0755);
-        if (mount("selinuxfs", "/sys/fs/selinux", "selinuxfs", 0, NULL) != 0) {
-            logmsg("selinux: LSM inactive in this kernel"); return;
+    if (access("/sys/fs/selinux", F_OK) != 0 || access("/sys/fs/selinux/load", F_OK) != 0) {
+        if (mkdir("/sys/fs/selinux", 0755) != 0 && errno != EEXIST)
+            logmsg("selinux: mkdir /sys/fs/selinux failed: %s", strerror(errno));
+        if (mount("selinuxfs", "/sys/fs/selinux", "selinuxfs", 0, NULL) != 0 && errno != EBUSY) {
+            logmsg("selinux: LSM inactive in this kernel (mount selinuxfs: %s)", strerror(errno));
+            return;
         }
     }
     if (boot_has("selinux=0")) { logmsg("selinux: disabled by boot parameter"); return; }
@@ -258,7 +260,13 @@ static void selinux_init(void) {
     int pf = open(pol, O_RDONLY);
     if (pf < 0) { logmsg("selinux: no policy at %s, staying disabled", pol); return; }
     int lf = open("/sys/fs/selinux/load", O_WRONLY);
-    if (lf < 0) { close(pf); logmsg("selinux: cannot open /sys/fs/selinux/load"); return; }
+    if (lf < 0) {
+        int e = errno;
+        close(pf);
+        logmsg("selinux: cannot open /sys/fs/selinux/load (%s), dir=%d, load=%d", strerror(e),
+               access("/sys/fs/selinux", F_OK), access("/sys/fs/selinux/load", F_OK));
+        return;
+    }
     char buf[65536]; ssize_t n; size_t tot = 0; int failed = 0;
     while ((n = read(pf, buf, sizeof(buf))) > 0) {
         ssize_t w = write(lf, buf, (size_t)n);
