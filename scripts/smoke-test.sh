@@ -117,7 +117,7 @@ wait "$QPID" 2>/dev/null || true
 echo "=== pass 3: phone mode (aether.mobile=1, live boot from kernel + initrd) ==="
 rm -f "$LOG3" "$OUT/mon3.sock"
 qemu-system-x86_64 -m 512 -smp 1 -kernel "$OUT/vmlinuz" -initrd "$OUT/initrd.cpio.gz" \
-  -append "rdinit=/sbin/aetherd aether.runlevel=desktop aether.mobile=1 aether.nologin=1 console=tty0 console=ttyS0,115200 loglevel=4" \
+  -append "rdinit=/sbin/aetherd aether.runlevel=desktop aether.mobile=1 aether.nologin=1 console=tty0 console=ttyS0,115200 loglevel=7" \
   -display none -vga std -net none \
   -serial "file:$LOG3" -monitor "unix:$OUT/mon3.sock,server,nowait" \
   -no-reboot >/dev/null 2>&1 &

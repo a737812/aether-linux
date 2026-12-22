@@ -13,17 +13,17 @@ set timeout=3
 set default=0
 
 menuentry "Aether Linux 2.8.0 Aurora (Aurora Desktop)" {
-  linux /boot/vmlinuz rdinit=/sbin/aetherd aether.runlevel=desktop console=tty0 console=ttyS0,115200 loglevel=4
+  linux /boot/vmlinuz rdinit=/sbin/aetherd aether.runlevel=desktop console=tty0 console=ttyS0,115200 loglevel=7
   initrd /boot/initrd
 }
 
 menuentry "Aether Linux 2.8.0 Aurora (Phone mode - touch + gesture navigation)" {
-  linux /boot/vmlinuz rdinit=/sbin/aetherd aether.runlevel=desktop aether.mobile=1 console=tty0 console=ttyS0,115200 loglevel=4
+  linux /boot/vmlinuz rdinit=/sbin/aetherd aether.runlevel=desktop aether.mobile=1 console=tty0 console=ttyS0,115200 loglevel=7
   initrd /boot/initrd
 }
 
 menuentry "Aether Linux 2.8.0 Aurora (shell runlevel - for hackers)" {
-  linux /boot/vmlinuz rdinit=/sbin/aetherd aether.runlevel=shell console=tty0 console=ttyS0,115200 loglevel=4
+  linux /boot/vmlinuz rdinit=/sbin/aetherd aether.runlevel=shell console=tty0 console=ttyS0,115200 loglevel=7
   initrd /boot/initrd
 }
 EOF

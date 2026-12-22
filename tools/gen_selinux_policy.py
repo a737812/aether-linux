@@ -264,8 +264,6 @@ w("")
 # files.  (/system is read-only at the VFS level anyway.)
 for dom in ["desktop_t", "shell_t", "app_t"]:
     for t in ALL_TYPES:
-        if t == "kernel_t":
-            continue
         for cls in ["file", "dir", "lnk_file", "fifo_file", "sock_file",
                     "chr_file", "blk_file", "filesystem"]:
             allow(dom, t, cls)
