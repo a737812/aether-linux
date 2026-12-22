@@ -267,14 +267,31 @@ static void selinux_init(void) {
                access("/sys/fs/selinux", F_OK), access("/sys/fs/selinux/load", F_OK));
         return;
     }
-    char buf[65536]; ssize_t n; size_t tot = 0; int failed = 0;
-    while ((n = read(pf, buf, sizeof(buf))) > 0) {
-        ssize_t w = write(lf, buf, (size_t)n);
-        if (w <= 0) { failed = errno; break; }
-        tot += (size_t)w;
+    /* selinuxfs "load" expects the complete binary policy in ONE write()
+     * call: it parses the buffer of a single write. Streaming it in 64 KiB
+     * chunks makes the kernel try to parse a truncated policy (EINVAL). */
+    size_t cap = 256 * 1024, tot = 0;
+    char *buf = (char *)malloc(cap);
+    if (!buf) { close(pf); close(lf); logmsg("selinux: out of memory"); return; }
+    for (;;) {
+        if (tot == cap) {
+            if (cap >= 16 * 1024 * 1024) break;
+            cap *= 2;
+            char *nb = (char *)realloc(buf, cap);
+            if (!nb) break;
+            buf = nb;
+        }
+        ssize_t n = read(pf, buf + tot, cap - tot);
+        if (n < 0) { if (errno == EINTR) continue; break; }
+        if (n == 0) break;
+        tot += (size_t)n;
     }
-    close(pf); close(lf);
-    if (failed) { logmsg("selinux: policy load failed: %s", strerror(failed)); return; }
+    close(pf);
+    ssize_t w = write(lf, buf, tot);
+    int failed = (w != (ssize_t)tot) ? (w < 0 ? errno : EIO) : 0;
+    close(lf);
+    free(buf);
+    if (failed) { logmsg("selinux: policy load failed (%zu bytes): %s", tot, strerror(failed)); return; }
     /* Enforcing is the default since 2.8.0; boot with selinux=permissive to relax,
      * selinux=0 to disable entirely (handled above). */
     int enforce = boot_has("selinux=permissive") ? 0 : 1;
