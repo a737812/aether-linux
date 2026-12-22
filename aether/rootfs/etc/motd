@@ -1,0 +1,9 @@
+
+  AETHER LINUX 2.8.0 "Vega"
+  ----------------------------
+  Desktop is running (Aurora Desktop).
+  aetherctl status      init control
+  aet list              installed packages
+  aet search            repositories
+  aet update            refresh remote sources (official + community)
+  abcc / avm / aot      AetherRT bytecode toolchain
