@@ -23,6 +23,7 @@
 #include <sys/xattr.h>
 #include <termios.h>
 #include <time.h>
+#include <sys/file.h>
 #include <dirent.h>
 
 #define AETHERD_SOCK "/run/aetherd.sock"
@@ -62,6 +63,14 @@ static void logmsg(const char *fmt, ...) {
             ssize_t r2 = write(fd, "\n", 1);
             (void)r2;
             if (fd > 2) close(fd);
+        }
+        int lf = open("/var/log/aether.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (lf >= 0) {
+            ssize_t r = write(lf, buf, (size_t)n);
+            (void)r;
+            ssize_t r2 = write(lf, "\n", 1);
+            (void)r2;
+            close(lf);
         }
     }
 }
@@ -599,7 +608,7 @@ static void write_motd(void) {
     int desktop = (strcmp(g_runlevel, "desktop") == 0);
     char buf[640];
     snprintf(buf, sizeof(buf),
-        "\n  AETHER LINUX 2.6.1 \"Nebula\"\n  ----------------------------\n"
+        "\n  AETHER LINUX 2.7.0 \"Orion\"\n  ----------------------------\n"
         "  %s\n"
         "  aetherctl status      init control\n"
         "  aet list              installed packages\n"
@@ -728,7 +737,7 @@ static int peer_can_admin(int uid) { return uid == 0 || (uid >= 2000 && uid < 10
  * same id invalidates the old grant. */
 static void perm_db_set(const char *pkg, const char *perm, int on) {
     char fp[80] = "";
-    FILE *ff = fopen("/var/lib/aet/pkgfp.db", "r");
+    FILE *ff = (strncmp(pkg, "shared:", 7) == 0) ? NULL : fopen("/var/lib/aet/pkgfp.db", "r");
     if (ff) {
         char line[256];
         while (fgets(line, sizeof(line), ff)) {
@@ -772,23 +781,118 @@ static void perm_db_set(const char *pkg, const char *perm, int on) {
     int wf = open("/var/lib/aet/permissions.db", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (wf >= 0) { ssize_t r = write(wf, keep, kl); (void)r; close(wf); chmod("/var/lib/aet/permissions.db", 0644); }
 }
-static void apphome_prepare(const char *pkg, int uid) {
-    if (uid < 10000 || uid > 19999) return;
-    if (!pkg || !pkg[0] || strstr(pkg, "..")) return;
+/* package key: <pkg> or "shared:<account>" (shared-account group) */
+static int pkgkey_ok(const char *pkg) {
+    if (!pkg || !pkg[0]) return 0;
+    if (strncmp(pkg, "shared:", 7) == 0) pkg += 7;
+    if (!pkg[0] || strstr(pkg, "..")) return 0;
     for (const char *q = pkg; *q; q++)
-        if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') || *q == '.' || *q == '_' || *q == '-')) return;
+        if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') || *q == '.' || *q == '_' || *q == '-')) return 0;
+    return 1;
+}
+static void rm_rf_path(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0) return;
+    if (S_ISDIR(st.st_mode)) {
+        DIR *d = opendir(path);
+        if (d) {
+            struct dirent *de;
+            while ((de = readdir(d))) {
+                if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+                char sub[700];
+                snprintf(sub, sizeof(sub), "%s/%s", path, de->d_name);
+                rm_rf_path(sub);
+            }
+            closedir(d);
+        }
+        rmdir(path);
+    } else unlink(path);
+}
+/* run aet (root) and capture its combined output */
+static int run_aet_capture(char **args, char *out, size_t osz) {
+    int pfd[2];
+    if (pipe(pfd) != 0) return -1;
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(pfd[0]);
+        dup2(pfd[1], 1); dup2(pfd[1], 2); close(pfd[1]);
+        int dn = open("/dev/null", O_RDONLY);
+        if (dn >= 0) { dup2(dn, 0); if (dn > 2) close(dn); }
+        setenv("PATH", "/usr/local/bin:/usr/bin:/bin:/sbin:/usr/sbin", 1);
+        char *av[8]; int ai = 0;
+        av[ai++] = "aet";
+        for (int i = 0; args[i] && ai < 7; i++) av[ai++] = args[i];
+        av[ai] = NULL;
+        execv("/usr/bin/aet", av);
+        execv("/system/bin/aet", av);
+        _exit(127);
+    }
+    close(pfd[1]);
+    size_t off = 0; char b[256]; ssize_t n;
+    if (out && osz) out[0] = 0;
+    while ((n = read(pfd[0], b, sizeof(b))) > 0) {
+        if (out && off + (size_t)n < osz - 1) { memcpy(out + off, b, (size_t)n); off += (size_t)n; out[off] = 0; }
+    }
+    close(pfd[0]);
+    int st = 0;
+    waitpid(pid, &st, 0);
+    return (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : 1;
+}
+/* allocate the smallest free app UID in 10000..59999 (mirrors aet install) */
+static int aetherd_uid_alloc(const char *key) {
+    if (!pkgkey_ok(key)) return 0;
+    int lfd = open("/var/lib/aet/uids.db", O_RDWR | O_CREAT, 0644);
+    if (lfd >= 0) flock(lfd, LOCK_EX);
+    mkdir_p("/var/lib/aet", 0755);
+    static unsigned char used[50000];
+    memset(used, 0, sizeof(used));
+    int found = 0;
+    char line[200];
+    FILE *f = fopen("/var/lib/aet/uids.db", "r");
+    if (f) {
+        while (fgets(line, sizeof(line), f)) {
+            char *b = strchr(line, '|');
+            if (!b) continue;
+            *b = 0;
+            int u = atoi(b + 1);
+            if (u >= 10000 && u <= 59999) used[u - 10000] = 1;
+            if (strcmp(line, key) == 0) found = u;
+        }
+        fclose(f);
+    }
+    if (found < 10000 || found > 59999) {
+        found = 0;
+        for (int i = 0; i < 50000; i++) if (!used[i]) { found = 10000 + i; break; }
+        if (found) {
+            f = fopen("/var/lib/aet/uids.db", "a");
+            if (f) { fprintf(f, "%s|%d\n", key, found); fclose(f); }
+        }
+    }
+    if (lfd >= 0) { flock(lfd, LOCK_UN); close(lfd); }
+    return found;
+}
+static void apphome_prepare(const char *pkg, int uid) {
+    if (uid < 10000 || uid > 59999) return;
+    if (!pkgkey_ok(pkg)) return;
     mkdir_p("/home/aether/.apps", 0711);
     chown("/home/aether/.apps", 2000, 2000);
     chmod("/home/aether/.apps", 0711); /* traverse-only: sandbox apps cannot list other app ids */
     char dir[300];
-    snprintf(dir, sizeof(dir), "/home/aether/.apps/%s", pkg);
+    if (strncmp(pkg, "shared:", 7) == 0) {
+        mkdir_p("/home/aether/.apps/shared", 0711);
+        chown("/home/aether/.apps/shared", 2000, 2000);
+        chmod("/home/aether/.apps/shared", 0711);
+        snprintf(dir, sizeof(dir), "/home/aether/.apps/shared/%s", pkg + 7);
+    } else {
+        snprintf(dir, sizeof(dir), "/home/aether/.apps/%s", pkg);
+    }
     mkdir_p(dir, 0700);
     chown(dir, uid, uid);
     chmod(dir, 0700);
 }
 
 static void handle_client(int fd) {
-    char buf[512];
+    char buf[2048];
     ssize_t n = read(fd, buf, sizeof(buf) - 1);
     if (n <= 0) { close(fd); return; }
     buf[n] = 0;
@@ -828,18 +932,19 @@ static void handle_client(int fd) {
         }
         if (!found) snprintf(out, sizeof(out), "error: no such service '%s'\n", nm);
     } else if (strcmp(buf, "soft-reboot") == 0) {
-        if (puid != 0) { snprintf(out, sizeof(out), "error: permission denied (root required)\n"); goto reply; }
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
         soft_reboot();
         snprintf(out, sizeof(out), "ok soft-reboot\n");
     } else if (strcmp(buf, "bl-status") == 0) {
         snprintf(out, sizeof(out), "%s\n", g_bl_state);
     } else if (strcmp(buf, "unlock-bootloader") == 0) {
-        if (puid != 0) { snprintf(out, sizeof(out), "error: permission denied (root required)\n"); goto reply; }
+        /* the desktop session user (2000..9999) is accepted: aurora-bl asks for confirmation */
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
         bl_write("unlocked");
         logmsg("bootloader: officially unlocked by user (data preserved)");
         snprintf(out, sizeof(out), "ok bootloader=unlocked (data preserved)\n");
     } else if (strcmp(buf, "relock-bootloader") == 0) {
-        if (puid != 0) { snprintf(out, sizeof(out), "error: permission denied (root required)\n"); goto reply; }
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
         bl_write("locked");
         logmsg("bootloader: re-locked by user");
         snprintf(out, sizeof(out), "ok bootloader=locked\n");
@@ -868,9 +973,7 @@ static void handle_client(int fd) {
         if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
         char pkg[128] = "", perm[32] = "", val[8] = "";
         if (sscanf(buf + 9, "%127s %31s %7s", pkg, perm, val) >= 2) {
-            int bad = 0;
-            for (const char *q = pkg; *q; q++)
-                if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') || *q == '.' || *q == '_' || *q == '-')) bad = 1;
+            int bad = !pkgkey_ok(pkg);
             for (const char *q = perm; *q; q++) if (!((*q >= 'a' && *q <= 'z') || *q == '_')) bad = 1;
             if (bad) snprintf(out, sizeof(out), "error: invalid package/permission name\n");
             else {
@@ -888,8 +991,270 @@ static void handle_client(int fd) {
             apphome_prepare(pkg, auid);
             snprintf(out, sizeof(out), "ok apphome %s %d\n", pkg, auid);
         } else snprintf(out, sizeof(out), "usage: apphome <pkg> <uid>\n");
+    } else if (strncmp(buf, "uninstall ", 10) == 0) {
+        /* uninstall <pkg> -- desktop user only; runs `aet remove <pkg>` as root */
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
+        char pkg[128] = "";
+        if (sscanf(buf + 10, "%127s", pkg) == 1 && pkgkey_ok(pkg) && strncmp(pkg, "shared:", 7) != 0) {
+            char cap[1400] = "";
+            char *av[3] = { "remove", pkg, NULL };
+            int r = run_aet_capture(av, cap, sizeof(cap));
+            logmsg("aetherd: uninstall %s -> %s (uid %d)", pkg, r == 0 ? "ok" : "failed", puid);
+            snprintf(out, sizeof(out), "%s %s\n%.1100s", r == 0 ? "ok" : "error", r == 0 ? "uninstalled" : "uninstall failed", cap);
+        } else snprintf(out, sizeof(out), "usage: uninstall <pkg>\n");
+    } else if (strncmp(buf, "sysinstall ", 11) == 0) {
+        /* sysinstall /dev/<disk> -- runs aether-sysinstall.sh as root */
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
+        char dev[64] = "";
+        int dev_ok = 0;
+        if (sscanf(buf + 11, "%63s", dev) == 1 && strncmp(dev, "/dev/", 5) == 0 && !strstr(dev, "..")) {
+            dev_ok = 1;
+            for (const char *q = dev; *q; q++)
+                if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') || *q == '.' || *q == '_' || *q == '-' || *q == '/')) dev_ok = 0;
+        }
+        if (dev_ok) {
+            char cap[2600] = "";
+            int pfd2[2];
+            if (pipe(pfd2) == 0) {
+                pid_t pp = fork();
+                if (pp == 0) {
+                    close(pfd2[0]);
+                    dup2(pfd2[1], 1); dup2(pfd2[1], 2); close(pfd2[1]);
+                    int dn = open("/dev/null", O_RDONLY);
+                    if (dn >= 0) { dup2(dn, 0); if (dn > 2) close(dn); }
+                    execl("/bin/sh", "sh", "/usr/share/aether/sysinstall.sh", dev, (char *)NULL);
+                    _exit(127);
+                }
+                close(pfd2[1]);
+                size_t off = 0; char b[256]; ssize_t r;
+                while ((r = read(pfd2[0], b, sizeof(b))) > 0) {
+                    if (off + (size_t)r < sizeof(cap) - 1) { memcpy(cap + off, b, (size_t)r); off += (size_t)r; }
+                }
+                cap[off] = 0;
+                close(pfd2[0]);
+                int st = 0;
+                if (pp > 0) waitpid(pp, &st, 0);
+                int ok = (pp > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+                logmsg("aetherd: sysinstall %s -> %s (uid %d)", dev, ok ? "ok" : "failed", puid);
+                snprintf(out, sizeof(out), "%s %s\n%.2300s", ok ? "ok" : "error", ok ? "installed" : "sysinstall failed", cap);
+            } else snprintf(out, sizeof(out), "error: pipe failed\n");
+        } else snprintf(out, sizeof(out), "error: usage: sysinstall /dev/<disk>\n");
+    } else if (strncmp(buf, "mod-disable ", 12) == 0 || strncmp(buf, "mod-enable ", 11) == 0) {
+        /* Root Manager module toggles: mod-disable <id> / mod-enable <id> */
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
+        int dis = (strncmp(buf, "mod-disable ", 12) == 0);
+        const char *id = buf + (dis ? 12 : 11);
+        if (pkgkey_ok(id) && !strchr(id, ' ') && !strchr(id, '\n')) {
+            char dir[300], flag[340];
+            snprintf(dir, sizeof(dir), "/data/aether_modules/%s", id);
+            snprintf(flag, sizeof(flag), "%s/disabled", dir);
+            if (dis) {
+                if (access(dir, F_OK) == 0) { int f = open(flag, O_WRONLY | O_CREAT, 0644); if (f >= 0) close(f); }
+            } else unlink(flag);
+            logmsg("aetherd: module %s %s (by uid %d)", id, dis ? "disabled" : "enabled", puid);
+            snprintf(out, sizeof(out), "ok mod %s %s\n", id, dis ? "disabled" : "enabled");
+        } else snprintf(out, sizeof(out), "usage: mod-disable <id> | mod-enable <id>\n");
+    } else if (strcmp(buf, "mod-install-sample") == 0) {
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
+        mkdir_p("/data/aether_modules", 0755);
+        rm_rf_path("/data/aether_modules/sample");
+        pid_t pp = fork();
+        if (pp == 0) {
+            execl("/bin/cp", "cp", "-a", "/usr/share/aether/modules/sample", "/data/aether_modules/sample", (char *)NULL);
+            _exit(127);
+        }
+        int st = 0;
+        if (pp > 0) waitpid(pp, &st, 0);
+        int ok = (pp > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+        snprintf(out, sizeof(out), "%s mod-install-sample\n", ok ? "ok" : "error: sample module copy failed");
+    } else if (strncmp(buf, "app-launch ", 11) == 0) {
+        /* app-launch <pkg> <uid> <homekey> <exec_len> <sock>\n<exec>
+         * Launches a sandboxed app under its own UID (10000..59999), or as root (uid 0)
+         * only if the Root Manager granted "root" to the package. The desktop runs as an
+         * unprivileged user and cannot setuid() by itself. */
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
+        char pkg[128] = "", hkey[128] = "", sockp[96] = "";
+        int auid = -1;
+        size_t xl = 0;
+        if (sscanf(buf + 11, "%127s %d %127s %zu %95s", pkg, &auid, hkey, &xl, sockp) == 5) {
+            const char *x = strchr(buf, '\n');
+            int sock_ok = (sockp[0] == '/' && strlen(sockp) < 90 && !strstr(sockp, ".."));
+            for (const char *q = sockp; sock_ok && *q; q++)
+                if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') || *q == '.' || *q == '_' || *q == '-' || *q == '/')) sock_ok = 0;
+            if (x && sock_ok && (auid == 0 || (auid >= 10000 && auid <= 59999)) &&
+                pkgkey_ok(pkg) && strncmp(pkg, "shared:", 7) != 0 && pkgkey_ok(hkey) &&
+                xl > 0 && xl <= 1500 && strlen(x + 1) >= xl) {
+                int allowed = (auid != 0);
+                if (auid == 0) {
+                    char pline[256], want[180];
+                    snprintf(want, sizeof(want), "%s|root|1|", pkg);
+                    size_t wl = strlen(want);
+                    FILE *pf = fopen("/var/lib/aet/permissions.db", "r");
+                    if (pf) {
+                        while (fgets(pline, sizeof(pline), pf)) if (strncmp(pline, want, wl) == 0) { allowed = 1; break; }
+                        fclose(pf);
+                    }
+                }
+                if (allowed) {
+                    char home[300];
+                    if (auid == 0) snprintf(home, sizeof(home), "/home/aether");
+                    else if (strncmp(hkey, "shared:", 7) == 0) snprintf(home, sizeof(home), "/home/aether/.apps/shared/%s", hkey + 7);
+                    else snprintf(home, sizeof(home), "/home/aether/.apps/%s", hkey);
+                    char xcmd[1600];
+                    snprintf(xcmd, sizeof(xcmd), "%.*s", (int)xl, x + 1);
+                    pid_t pid = fork();
+                    if (pid == 0) {
+                        setsid();
+                        int dn = open("/dev/null", O_RDONLY);
+                        if (dn >= 0) { dup2(dn, 0); if (dn > 2) close(dn); }
+                        int lg = open("/var/log/aurora-apps.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+                        if (lg >= 0) { dup2(lg, 1); dup2(lg, 2); if (lg > 2) close(lg); }
+                        setenv("HOME", home, 1);
+                        setenv("USER", pkg, 1);
+                        setenv("PATH", "/usr/local/bin:/usr/bin:/bin:/sbin:/usr/sbin", 1);
+                        setenv("LANG", "C.UTF-8", 1);
+                        setenv("AURORA_SOCK", sockp, 1);
+                        if (auid == 0) setenv("AETHER_ROOTED", "1", 1);
+                        if (auid > 0 && (setgid(auid) != 0 || setuid(auid) != 0)) {
+                            fprintf(stderr, "aetherd: app-launch setuid(%s=%d) failed: %s\n", pkg, auid, strerror(errno));
+                            _exit(127);
+                        }
+                        execl("/bin/sh", "sh", "-c", xcmd, (char *)NULL);
+                        _exit(127);
+                    }
+                    logmsg("aetherd: app-launch %s uid=%d pid=%d (by uid %d)", pkg, auid, (int)pid, puid);
+                    snprintf(out, sizeof(out), "ok app-launched %s uid=%d pid=%d\n", pkg, auid, (int)pid);
+                } else snprintf(out, sizeof(out), "error: root access not granted for %s\n", pkg);
+            } else snprintf(out, sizeof(out), "error: bad app-launch request\n");
+        } else snprintf(out, sizeof(out), "error: usage: app-launch <pkg> <uid> <homekey> <len> <sock>\n<exec>\n");
+    } else if (strncmp(buf, "pkg-install ", 12) == 0) {
+        /* pkg-install <repo-name> -- store install by repository name (as root) */
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
+        char name[128] = "";
+        if (sscanf(buf + 12, "%127s", name) == 1 && pkgkey_ok(name) && strncmp(name, "shared:", 7) != 0) {
+            char cap[2600] = "";
+            char *av[3] = { "install", name, NULL };
+            int r = run_aet_capture(av, cap, sizeof(cap));
+            logmsg("aetherd: pkg-install %s -> %s (uid %d)", name, r == 0 ? "ok" : "failed", puid);
+            snprintf(out, sizeof(out), "%s %s\n%.2300s", r == 0 ? "ok" : "error", r == 0 ? "installed" : "install failed", cap);
+        } else snprintf(out, sizeof(out), "error: usage: pkg-install <name>\n");
+    } else if (strcmp(buf, "repo-upgrade") == 0) {
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
+        char cap[2600] = "";
+        char *av[3] = { "upgrade", "--all", NULL };
+        int r = run_aet_capture(av, cap, sizeof(cap));
+        snprintf(out, sizeof(out), "%s %s\n%.2300s", r == 0 ? "ok" : "error", r == 0 ? "upgraded" : "upgrade failed", cap);
+    } else if (strcmp(buf, "ab-status") == 0 || strcmp(buf, "ab-rollback") == 0) {
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
+        char cap[1500] = "";
+        char *av[3] = { "ab", strcmp(buf, "ab-status") == 0 ? "status" : "rollback", NULL };
+        int r = run_aet_capture(av, cap, sizeof(cap));
+        snprintf(out, sizeof(out), "%s %s\n%.1200s", r == 0 ? "ok" : "error", r == 0 ? "done" : "failed", cap);
+    } else if (strncmp(buf, "net-save ", 9) == 0 || strncmp(buf, "net-saveq ", 10) == 0) {
+        int net_apply = (strncmp(buf, "net-saveq ", 10) != 0);
+        const char *net_arg = net_apply ? buf + 9 : buf + 10;
+        /* net-save mode|ip|netmask|gateway|dns|ssid|psk -- writes /etc/aether/net.conf (0600)
+         * and applies it with net-start.sh (all as root). */
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
+        char f[7][96];
+        int nf = 0;
+        char *save = NULL;
+        for (char *t = strtok_r((char *)net_arg, "|", &save); t && nf < 7; t = strtok_r(NULL, "|", &save))
+            snprintf(f[nf++], sizeof(f[0]), "%s", t);
+        if (nf == 7) {
+            const char *keys[7] = { "mode", "ip", "netmask", "gateway", "dns", "wifi_ssid", "wifi_psk" };
+            mkdir_p("/etc/aether", 0755);
+            FILE *nfp = fopen("/etc/aether/net.conf", "w");
+            if (nfp) {
+                for (int i = 0; i < 7; i++) fprintf(nfp, "%s=%s\n", keys[i], f[i]);
+                fclose(nfp);
+                chmod("/etc/aether/net.conf", 0600);
+                if (!net_apply) {
+                    logmsg("aetherd: net-saveq by uid %d", puid);
+                    snprintf(out, sizeof(out), "ok net saved\n");
+                    goto reply;
+                }
+                char cap[1500] = "";
+                int pfd2[2];
+                if (pipe(pfd2) == 0) {
+                    pid_t pp = fork();
+                    if (pp == 0) {
+                        close(pfd2[0]);
+                        dup2(pfd2[1], 1); dup2(pfd2[1], 2); close(pfd2[1]);
+                        execl("/bin/sh", "sh", "/etc/aether/net-start.sh", (char *)NULL);
+                        _exit(127);
+                    }
+                    close(pfd2[1]);
+                    size_t off = 0; char b[256]; ssize_t r;
+                    while ((r = read(pfd2[0], b, sizeof(b))) > 0) {
+                        if (off + (size_t)r < sizeof(cap) - 1) { memcpy(cap + off, b, (size_t)r); off += (size_t)r; }
+                    }
+                    cap[off] = 0;
+                    close(pfd2[0]);
+                    int st = 0;
+                    if (pp > 0) waitpid(pp, &st, 0);
+                }
+                logmsg("aetherd: net-save mode=%s by uid %d", f[0], puid);
+                snprintf(out, sizeof(out), "ok net applied\n%.1200s", cap);
+            } else snprintf(out, sizeof(out), "error: cannot write /etc/aether/net.conf\n");
+        } else snprintf(out, sizeof(out), "error: usage: net-save mode|ip|netmask|gateway|dns|ssid|psk\n");
+    } else if (strcmp(buf, "net-apply") == 0) {
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
+        pid_t pp = fork();
+        if (pp == 0) {
+            execl("/bin/sh", "sh", "/etc/aether/net-start.sh", (char *)NULL);
+            _exit(127);
+        }
+        int st = 0;
+        if (pp > 0) waitpid(pp, &st, 0);
+        snprintf(out, sizeof(out), "%s\n", (pp > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0) ? "ok net applied" : "error: net-start failed");
+    } else if (strcmp(buf, "repo-update") == 0) {
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
+        char cap[2600] = "";
+        char *av[2] = { "update", NULL };
+        int r = run_aet_capture(av, cap, sizeof(cap));
+        snprintf(out, sizeof(out), "%s %s\n%.2300s", r == 0 ? "ok" : "error", r == 0 ? "updated" : "update failed", cap);
+    } else if (strncmp(buf, "uid-alloc ", 10) == 0) {
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
+        char key[128] = "";
+        if (sscanf(buf + 10, "%127s", key) == 1 && pkgkey_ok(key)) {
+            int u = aetherd_uid_alloc(key);
+            if (u) snprintf(out, sizeof(out), "ok %d\n", u);
+            else snprintf(out, sizeof(out), "error: app UID pool exhausted\n");
+        } else snprintf(out, sizeof(out), "usage: uid-alloc <pkg|shared:name>\n");
+    } else if (strncmp(buf, "install ", 8) == 0) {
+        /* install <absolute path> -- desktop user only; runs `aet install <path>` as root */
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
+        char path[300] = "";
+        if (sscanf(buf + 8, "%299s", path) == 1 && path[0] == '/' && !strstr(path, "..") && access(path, R_OK) == 0) {
+            char cap[2600] = "";
+            char *av[3] = { "install", path, NULL };
+            int r = run_aet_capture(av, cap, sizeof(cap));
+            logmsg("aetherd: install %s -> %s (uid %d)", path, r == 0 ? "ok" : "failed", puid);
+            snprintf(out, sizeof(out), "%s %s\n%.2300s", r == 0 ? "ok" : "error", r == 0 ? "installed" : "install failed", cap);
+        } else snprintf(out, sizeof(out), "error: usage: install <absolute path>\n");
+    } else if (strncmp(buf, "clear-data ", 11) == 0) {
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
+        char tgt[128] = "";
+        if (sscanf(buf + 11, "%127s", tgt) == 1 && pkgkey_ok(tgt)) {
+            char dir[300];
+            if (strncmp(tgt, "shared:", 7) == 0) snprintf(dir, sizeof(dir), "/home/aether/.apps/shared/%s", tgt + 7);
+            else snprintf(dir, sizeof(dir), "/home/aether/.apps/%s", tgt);
+            rm_rf_path(dir);
+            snprintf(out, sizeof(out), "ok cleared %s\n", tgt);
+        } else snprintf(out, sizeof(out), "usage: clear-data <pkg|shared:name>\n");
+    } else if (strcmp(buf, "perms-reset") == 0) {
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
+        int wf = open("/var/lib/aet/permissions.db", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (wf >= 0) close(wf);
+        snprintf(out, sizeof(out), "ok permissions reset\n");
+    } else if (strcmp(buf, "clear-cache") == 0) {
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
+        rm_rf_path("/var/cache/aet/oat");
+        mkdir_p("/var/cache/aet/oat", 0755);
+        snprintf(out, sizeof(out), "ok cache cleared\n");
     } else {
-        snprintf(out, sizeof(out), "commands: status | list | start <svc> | stop <svc> | runlevel <x> | reboot | poweroff\n");
+        snprintf(out, sizeof(out), "commands: status | list | start <svc> | stop <svc> | runlevel <x> | reboot | poweroff | perm-set | apphome | uid-alloc | app-launch | mod-enable | mod-disable | mod-install-sample | sysinstall | install | pkg-install | repo-update | repo-upgrade | ab-status | ab-rollback | net-save | net-saveq | net-apply | uninstall | clear-data | perms-reset | clear-cache\n");
     }
 reply:
     if (out[0]) {
@@ -1033,7 +1398,7 @@ static void ab_mark_ok(void) {
 }
 int main(int argc, char **argv) {
     if (argc > 1 && (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0)) {
-        printf("aetherd 2.6.1 (Aether Linux init)\n");
+        printf("aetherd 2.7.0 (Aether Linux init)\n");
         return 0;
     }
     int is_pid1 = (getpid() == 1);
@@ -1055,7 +1420,7 @@ int main(int argc, char **argv) {
             _exit(0);
         }
         waitpid(-1, NULL, 0);
-        logmsg("aetherd: Aether Linux 2.6.1 'Nebula' booting (kernel init)");
+        logmsg("aetherd: Aether Linux 2.7.0 'Orion' booting (kernel init)");
     }
     if (is_pid1) { setup_persist(); selinux_init(); setup_system_ro(); setup_home_perms(); grant_display_access(); ab_init(); bl_init(); run_modules(); start_network(); }
 

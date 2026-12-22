@@ -56,6 +56,7 @@ jobs:
           BIN=out/bin bash tools/test_transpilers.sh
           bash tools/test_new_features.sh
           bash tools/test_security.sh
+          bash tools/test_v27.sh
 
       - name: Build example packages (.asp / .axp)
         run: bash scripts/build-packages.sh
@@ -90,14 +91,14 @@ jobs:
         run: bash scripts/ui-test.sh
 
       - name: QEMU smoke test (boot to Aurora Desktop + phone mode)
-        run: bash scripts/smoke-test.sh out/aether-linux-2.6.1-x86_64.iso
+        run: bash scripts/smoke-test.sh out/aether-linux-2.7.0-x86_64.iso
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: aether-linux-2.6.1-x86_64
+          name: aether-linux-2.7.0-x86_64
           path: |
-            out/aether-linux-2.6.1-x86_64.iso
+            out/aether-linux-2.7.0-x86_64.iso
             out/aether-proot-x86_64.tar.xz
             out/aether-proot-x86_64.tar.zst
             out/initrd.cpio.gz
@@ -123,11 +124,11 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --title "Aether Linux ${TAG}" \
-              --notes "Aether Linux 2.6.1 \"Nebula\" — security audit fixes. (S1) /run/aetherd.sock is 0600 root with SO_PEERCRED checks (start/stop/runlevel/unlock-bootloader require uid 0; reboot/poweroff/perm-set/apphome allow only the desktop user; sandbox apps read-only); display/input devices 0600 and handed to the logged-in user by aurora-login. (S2) browser fetch uses fork+execvp (no shell) and never disables TLS verification. (S3) exec_cmd native disabled. (S4) aet ab apply requires an RSA signature and rejects .. / absolute tar members. (S5) permissions.db is written only by aetherd via perm-set, grants are bound to a package fingerprint, aet remove purges .apps/uids.db/permissions.db/pkgfp.db. (S6) invalid package ids are refused instead of falling back to uid 0. (H1) devices root-only. (H2) aet install enforces RSA package signatures (AETHER_ALLOW_UNSIGNED=1 dev bypass), hooks use mkstemp. (H3) repo private key rotated and removed from the repo. (H4) legacy HMAC signing removed. (M7) kernel 6.6.140. (M8) abcc strcpy removed. Includes v2.6.0: SELinux file_contexts + labelling, browser JS objects/arrays + minimal DOM, CSS flex/grid text columns, baseline JPEG, Wi-Fi kernel drivers, ARM64 JIT."
+              --notes "Aether Linux 2.7.0 \"Orion\" — shared app accounts (aether.appinfo shared_user: apps with the same package prefix and the same signing key share one UID, HOME and permission set), 50000-UID pool (10000..59999, smallest-free allocation with recycle on remove, exhaustion refuses install/launch instead of falling back to uid 0), aetherd privileged jobs run as root (uninstall/install/pkg-install/repo-update/repo-upgrade/ab-status/ab-rollback/clear-data/uid-alloc/app-launch/sysinstall/mod-enable/mod-disable/mod-install-sample/net-save/net-apply/perms-reset/clear-cache), long-press App info (version/size/UID/account/data dir, Clear data, Grant/Revoke, Uninstall) and working long-press uninstall, Settings -> Developer options (SELinux, UID pool usage, installed packages, A/B slots, root fs, USB debugging + layout bounds toggles, reset permissions, clear cache, export logs), installer/store/settings/sysinstall/root-manager use aetherd for root operations, /var/log/aether.log persists logs. Includes 2.6.x: SELinux file_contexts, browser JS objects/DOM/flex/grid/JPEG, security audit fixes (SO_PEERCRED socket, RSA-only signatures, fp-bound permissions, kernel 6.6.140), ARM64 JIT.""
           fi
           # other workflows (android / arm64) may have created the release first — always upload
           gh release upload "$TAG" --clobber \
-            out/aether-linux-2.6.1-x86_64.iso \
+            out/aether-linux-2.7.0-x86_64.iso \
             out/aether-proot-x86_64.tar.xz \
             out/aether-proot-x86_64.tar.zst \
             out/screens/desktop.png \

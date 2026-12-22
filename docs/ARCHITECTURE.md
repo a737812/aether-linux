@@ -1,6 +1,6 @@
 # Aether Linux 架构设计
 
-版本 2.6.1 "Nebula"
+版本 2.7.0 "Orion"
 
 ## 1. 总览
 
@@ -73,8 +73,9 @@
 ## 5. 用户模型
 
 - `root`（无密码，控制台自动登录，极客使用）
-- `aether`（uid 1000，桌面默认用户，`/home/aether`）
-- 无需登录管理器：0.1 直接进桌面；后续加 `aurora-login`。
+- `aether`（uid 1000 / 桌面会话 uid 2000，`/home/aether`）
+- 应用沙箱 UID **10000..59999（50000 个）**：`aet install` 以最小空闲分配写入 `/var/lib/aet/uids.db`，`aet remove` 回收；池满拒绝安装/启动。`aether.appinfo` 的 `shared_user=<name>` 让同包名前缀 + 同签名密钥的应用共享一个 UID、`/home/aether/.apps/shared/<name>` 与整组权限（`shared.db` / `sigfp.db`）。
+- 桌面会话以普通用户运行，所有特权操作（安装/卸载/启动沙箱应用/网络/A-B/系统安装/模块/权限库）都通过 `/run/aetherd.sock`（`SO_PEERCRED` 校验）交给 root 的 aetherd 执行。
 
 ## 6. 构建链（GitHub Actions）
 
@@ -94,6 +95,14 @@
 - 安全：每应用 UID 沙箱 + 权限弹窗、Root Manager、Bootloader 锁、RSA-2048 仓库签名。
 - 明确不做 / 跳过：硬件音频输出、Android APK 内直接运行真实 `.axp/.asp`（由 proot / 小小容器替代）。
 
+
+## 2.7.0 "Orion" — shared accounts, 50k UID pool, aetherd privileged jobs
+
+- **Shared accounts**: `aether.appinfo` `shared_user=<name>`; enforced in `aet install` — same package prefix (before the last `.`) and same verification key fingerprint (`sigfp.db`), members recorded in `shared.db` (`shared|<account>|<pkg>|<fp>`). Members share one UID (`uids.db` `shared:<name>`), one private home `/home/aether/.apps/shared/<name>` (0700, `.apps/shared` 0711 uid 2000) and one permission set (`permissions.db` key `shared:<name>`, not fingerprint-bound). `aet remove` purges `shared.db`/`sigfp.db` rows and recycles the group UID + home when the last member is removed.
+- **UID pool 10000..59999**: allocated by `aet install` (smallest free) and by aetherd `uid-alloc` for legacy apps; `aet remove` recycles; exhaustion refuses install (no partial state) and launch (never falls back to uid 0); `db_line_remove` is a streaming rewrite (handles 50000-row uids.db).
+- **aetherd privileged jobs** (`SO_PEERCRED`, uid 0 or 2000–9999): `uninstall`, `install <abs>`, `pkg-install`, `repo-update`, `repo-upgrade`, `ab-status`, `ab-rollback`, `clear-data`, `uid-alloc`, `app-launch` (spawns sandboxed apps under their own UID, or root only when granted in permissions.db), `sysinstall`, `mod-enable/mod-disable/mod-install-sample`, `net-save/net-saveq/net-apply`, `perms-reset`, `clear-cache`; `unlock/relock-bootloader`, `soft-reboot` also accept the desktop user. Desktop, installer, store, settings, sysinstall and Root Manager all use these commands.
+- **UI**: long-press App info (version, size, UID, account, data dir, Grant/Revoke, Clear data, Uninstall, Close) with working uninstall; Settings → Developer options (SELinux, UID pool usage, packages, A/B slots, root fs, USB debugging / layout bounds toggles, reset permissions, clear cache, export logs).
+- **Logging**: aetherd appends `/var/log/aether.log` (0644); aurora-apps.log is 0644 for the log viewer.
 
 ## 2.6.1 "Nebula" — security hardening (audit fixes)
 

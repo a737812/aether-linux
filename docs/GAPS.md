@@ -2,7 +2,7 @@
 
 > 目标：**只补缺点，只学他们好的地方，不学坏的。**
 > 不学 Android 的预装广告 / 行为遥测 / 封闭组件；不学传统发行版的分裂包体系、臃肿依赖、默认不友好的桌面。
-> 当前版本 **2.6.1 "Nebula"**（详见 `docs/ROADMAP.md`）。
+> 当前版本 **2.7.0 "Orion"**（详见 `docs/ROADMAP.md`）。
 
 ## 已补齐的长处（Aether 已具备）
 
@@ -39,6 +39,11 @@
 | 音频输出 | AudioFlinger / PipeWire | ALSA / PipeWire | ✓ **2.5.0** 内核 ALSA（HDA/SoC/USB）+ `aurora-audio` 原始 ioctl 播放，按系统音量缩放，设置页试听 |
 | GUI 控件库 | 系统控件 | GTK/Qt | ✓ 字节码原生按钮 + 输入框 `gui_input` + 列表 `gui_list`/`gui_list_item` |
 | 容器 / 跨平台体验 | — | 各种容器 | ✓ **2.3.0** arm64 proot rootfs、Termux 一键脚本、TUR 社区包、Aether 版小小容器 |
+| 共享账户（2.7.0） | `aether.appinfo` 的 `shared_user=<name>`：同包名前缀 + 同签名密钥的应用共享同一沙箱 UID、私有目录 `/home/aether/.apps/shared/<name>` 与组权限（`shared:<name>`）；`shared.db` / `sigfp.db` 强制校验，卸载自动清理 | 2.7.0 |
+| 应用 UID 池（2.7.0） | 10000..59999 共 50000 个：安装时最小空闲分配、卸载回收、耗尽拒绝安装/启动（不回退 uid 0）；`uid-alloc` 为旧包补发 | 2.7.0 |
+| aetherd 特权作业（2.7.0） | 桌面用户经 socket 执行 uninstall/install/pkg-install/repo-update/repo-upgrade/ab-*/clear-data/uid-alloc/app-launch/sysinstall/mod-*/net-save/net-apply/perms-reset/clear-cache | 2.7.0 |
+| 应用详情与长按卸载（2.7.0） | App info：版本/大小/UID/账户/数据目录 + Clear data + Grant/Revoke + Uninstall；长按菜单卸载修复（走 aetherd） | 2.7.0 |
+| 开发者选项（2.7.0） | 设置新增 Developer options：SELinux/UID 池/已装包/A-B/根分区、USB 调试与布局边界开关、重置权限、清缓存、导出日志 | 2.7.0 |
 
 ## 仍未覆盖的缺口（如实列出）
 
@@ -52,7 +57,7 @@
 | 安装器引导器 | grub/systemd-boot | 有 extlinux/grub 时自动安装，否则仅拷贝内核到 /boot | 取决于 live 环境工具 |
 | 硬件 Wi-Fi 驱动 | 厂商/内核驱动 | **2.6.0** 内核配置已启用 cfg80211/mac80211 + 常见 USB/PCI 驱动（rtl8xxxu/rtw88/mt7601u/ath9k_htc，arm64 另含 brcmfmac + USB 控制器）；用户态 wpa_supplicant/iw | 固件文件（/lib/firmware）与手机 SoC 内嵌 Wi-Fi 驱动取决于内核配置与目标机型 |
 | Android APK 内运行真实 `.axp/.asp` | — | 改由小小容器 Aether 版 / Termux proot 真实运行 | **明确不做** |
-| 安全审计遗留（2.6.1 后如实保留） | polkit / 内核强制 / 统一权限服务 | S1–S6、H1–H4、M3/M7/M8/M9 已修；仍存在：SELinux 默认 permissive（6 域策略未在 enforcing 下实测）、Bootloader 锁校验在用户态（FNV 校验和）、桌面身份未统一（登录用户 2000 / `aether.nologin=1` 时 root）、aetherd 未启用 seccomp/能力收窄、`/system` 只读时运行时打标失败（需构建期 setfiles） | 后续迭代 |
+| 安全审计遗留（2.7.0 后如实保留） | polkit / 内核强制 / 统一权限服务 | S1–S6、H1–H4、M3/M7/M8/M9 已修；2.7.0 起沙箱应用统一由 aetherd `app-launch` 以应用 UID 启动、桌面 root 操作全部经 aetherd；仍存在：SELinux 默认 permissive（6 域策略未在 enforcing 下实测）、Bootloader 锁校验在用户态（FNV 校验和）、登录桌面用户本身为普通用户 2000（`aether.nologin=1` 时为 root）且 2000–9999 桌面用户均可请求 aetherd 特权作业（单机单用户信任模型）、aetherd 未启用 seccomp/能力收窄、`/system` 只读时运行时打标失败（需构建期 setfiles） | 后续迭代 |
 
 ## 明确不学的
 

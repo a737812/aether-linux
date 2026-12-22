@@ -155,6 +155,7 @@ static int menu_idx = -1, ai_idx = -1;
 static char pp_app[48], pp_pkg[64], pp_exec[200], pp_missing[168];
 static char pp_list[8][24]; static int pp_n = 0;
 static char ai_perms[8][24]; static int ai_granted[8]; static int ai_nperm = 0;
+static char ai_version[32], ai_shared[32], ai_size[24]; static int ai_uid = -1;
 static char ow_path[256]; static int ow_kind = 0; /* 0 = package installer */
 /* long-press tracking in the launcher */
 static int lp_armed = 0, lp_idx = -1, lp_moved = 0;
@@ -636,6 +637,83 @@ static int aetherd_cmd(const char *cmd) {
     rb[r] = 0;
     return strncmp(rb, "ok", 2) == 0 ? 0 : -1;
 }
+/* same as aetherd_cmd but returns the full reply text (used for uninstall/install/uid-alloc) */
+static int aetherd_cmd_str(const char *cmd, char *out, size_t osz) {
+    if (osz) out[0] = 0;
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof(a));
+    a.sun_family = AF_UNIX;
+    snprintf(a.sun_path, sizeof(a.sun_path), "/run/aetherd.sock");
+    if (connect(fd, (struct sockaddr *)&a, sizeof(a)) != 0) { close(fd); return -1; }
+    ssize_t w = write(fd, cmd, strlen(cmd));
+    char rb[2048];
+    size_t off = 0;
+    ssize_t r;
+    while ((r = read(fd, rb + off, sizeof(rb) - 1 - off)) > 0) {
+        off += (size_t)r;
+        if (off >= sizeof(rb) - 1) break;
+    }
+    close(fd);
+    rb[off] = 0;
+    if (out && osz) snprintf(out, osz, "%s", rb);
+    if (w <= 0) return -1;
+    return strncmp(rb, "ok", 2) == 0 ? 0 : -1;
+}
+/* read a key from /usr/share/aether/apps/<pkg>/aether.appinfo */
+static int appinfo_get(const char *pkg, const char *key, char *out, size_t osz) {
+    if (osz) out[0] = 0;
+    char path[300];
+    snprintf(path, sizeof(path), "/usr/share/aether/apps/%s/aether.appinfo", pkg);
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    char line[300];
+    size_t kl = strlen(key);
+    int found = -1;
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, key, kl) == 0 && line[kl] == '=') {
+            size_t l = strlen(line + kl + 1);
+            while (l > 0 && (line[kl + 1 + l - 1] == '\n' || line[kl + 1 + l - 1] == '\r' || line[kl + 1 + l - 1] == ' '))
+                line[kl + 1 + (--l)] = 0;
+            snprintf(out, osz, "%s", line + kl + 1);
+            found = 0;
+            break;
+        }
+    }
+    fclose(f);
+    return found;
+}
+static long dir_bytes(const char *path) {
+    DIR *d = opendir(path);
+    if (!d) return 0;
+    long total = 0;
+    struct dirent *de;
+    char sub[600];
+    while ((de = readdir(d))) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        struct stat st;
+        snprintf(sub, sizeof(sub), "%s/%s", path, de->d_name);
+        if (lstat(sub, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) total += dir_bytes(sub);
+        else total += (long)st.st_size;
+    }
+    closedir(d);
+    return total;
+}
+static void fmt_size(long b, char *out, size_t osz) {
+    if (b < 1024) snprintf(out, osz, "%ld B", b);
+    else if (b < 1024L * 1024) snprintf(out, osz, "%.1f KB", (double)b / 1024.0);
+    else snprintf(out, osz, "%.1f MB", (double)b / (1024.0 * 1024.0));
+}
+/* permission key: shared-account apps use one account-wide grant "shared:<name>" */
+static void perm_key(const char *pkg, char *out, size_t osz) {
+    if (strncmp(pkg, "shared:", 7) == 0) { snprintf(out, osz, "%s", pkg); return; }
+    char sh[32] = "";
+    appinfo_get(pkg, "shared_user", sh, sizeof(sh));
+    if (sh[0]) snprintf(out, osz, "shared:%s", sh);
+    else snprintf(out, osz, "%s", pkg);
+}
 /* /var/lib/aet/pkgfp.db: <pkg>|<sha256-of-package> written by aet install */
 static int pkg_fp(const char *pkg, char *out, size_t osz) {
     if (osz) out[0] = 0;
@@ -658,34 +736,43 @@ static int pkg_fp(const char *pkg, char *out, size_t osz) {
     fclose(f);
     return found;
 }
-/* /var/lib/aet/uids.db: <pkgid>|<uid>, uids allocated from 10000 */
+/* /var/lib/aet/uids.db: <pkgid>|<uid> and shared:<account>|<uid>.
+ * UIDs are allocated by `aet install` (smallest free in 10000..59999); the desktop only
+ * reads them and asks aetherd (root) to allocate one for legacy packages. 0 = pool full. */
 static int pkg_uid(const char *pkg) {
-    int lfd = open("/var/lib/aet/uids.db", O_RDWR | O_CREAT, 0644);
-    if (lfd >= 0) flock(lfd, LOCK_EX);
+    char key[80] = "";
+    char sh[32] = "";
+    appinfo_get(pkg, "shared_user", sh, sizeof(sh));
+    if (sh[0]) snprintf(key, sizeof(key), "shared:%s", sh);
+    else snprintf(key, sizeof(key), "%s", pkg);
     FILE *f = fopen("/var/lib/aet/uids.db", "r");
     char line[160];
-    int uid = 0, maxu = 9999;
+    int uid = -1;
     if (f) {
         while (fgets(line, sizeof(line), f)) {
             char *bar = strchr(line, '|');
             if (!bar) continue;
             *bar = 0;
-            int u = atoi(bar + 1);
-            if (u > maxu) maxu = u;
-            if (strcmp(line, pkg) == 0) uid = u;
+            if (strcmp(line, key) == 0) { uid = atoi(bar + 1); break; }
         }
         fclose(f);
     }
-    if (!uid) {
-        uid = maxu + 1;
-        if (uid > 19999) uid = 10000;
-        f = fopen("/var/lib/aet/uids.db", "a");
-        if (f) { fprintf(f, "%s|%d\n", pkg, uid); fclose(f); }
+    if (uid < 10000 || uid > 59999) { /* missing or out of range -> ask root to allocate */
+        uid = 0; /* no fallback: refuse to launch when the pool is exhausted */
+        char cmd[160], rb[64];
+        snprintf(cmd, sizeof(cmd), "uid-alloc %s", key);
+        if (aetherd_cmd_str(cmd, rb, sizeof(rb)) == 0) {
+            int u = atoi(rb + 3);
+            if (u >= 10000 && u <= 59999) uid = u;
+        }
     }
-    if (lfd >= 0) { flock(lfd, LOCK_UN); close(lfd); }
+    if (!uid) fprintf(stderr, "aurora-desktop: no free app UID for %s\n", key);
     return uid;
 }
-static int perm_granted(const char *pkg, const char *perm) {
+static int perm_granted(const char *pkg_in, const char *perm) {
+    char pkbuf[80];
+    perm_key(pkg_in, pkbuf, sizeof(pkbuf));
+    const char *pkg = pkbuf;
     FILE *f = fopen("/var/lib/aet/permissions.db", "r");
     if (!f) return 0;
     char curfp[80];
@@ -710,6 +797,7 @@ static int perm_granted(const char *pkg, const char *perm) {
         /* a grant is only valid for the exact package fingerprint it was issued for */
         size_t sl = strlen(stored);
         while (sl > 0 && (stored[sl - 1] == '\n' || stored[sl - 1] == '\r')) stored[--sl] = 0;
+        if (strncmp(pkg, "shared:", 7) == 0) { ok = 1; break; } /* account-wide grants are not fp-bound */
         if (havefp && stored[0] && strcmp(stored, curfp) == 0) { ok = 1; break; }
     }
     fclose(f);
@@ -718,7 +806,10 @@ static int perm_granted(const char *pkg, const char *perm) {
 static int root_granted(const char *pkg) {
     return perm_granted(pkg, "root") || perm_granted("*", "root");
 }
-static void perm_grant(const char *pkg, const char *perm) {
+static void perm_grant(const char *pkg_in, const char *perm) {
+    char pkbuf[80];
+    perm_key(pkg_in, pkbuf, sizeof(pkbuf));
+    const char *pkg = pkbuf;
     if (perm_granted(pkg, perm)) return;
     /* permissions.db is root-owned: ask aetherd to record the grant (bound to the
      * current package fingerprint). Only the desktop user (uid 2000) is accepted. */
@@ -730,7 +821,10 @@ static void perm_grant(const char *pkg, const char *perm) {
         if (f) { fprintf(f, "%s|%s|1|\n", pkg, perm); fclose(f); }
     }
 }
-static void perm_revoke(const char *pkg, const char *perm) {
+static void perm_revoke(const char *pkg_in, const char *perm) {
+    char pkbuf[80];
+    perm_key(pkg_in, pkbuf, sizeof(pkbuf));
+    const char *pkg = pkbuf;
     char cmd[240];
     snprintf(cmd, sizeof(cmd), "perm-set %s %s 0", pkg, perm);
     if (aetherd_cmd(cmd) == 0) return;
@@ -786,36 +880,102 @@ static void selinux_setexeccon(const char *type) {
     (void)n;
     close(fd);
 }
+/* refresh everything the App info panel shows for apps[ai_idx] */
+static void appinfo_refresh(void) {
+    ai_nperm = 0; ai_version[0] = 0; ai_shared[0] = 0; ai_size[0] = 0; ai_uid = -1;
+    if (!(ai_idx >= 0 && ai_idx < napps && apps[ai_idx].pkg[0])) return;
+    const char *pkg = apps[ai_idx].pkg;
+    appinfo_get(pkg, "version", ai_version, sizeof(ai_version));
+    appinfo_get(pkg, "shared_user", ai_shared, sizeof(ai_shared));
+    ai_uid = pkg_uid(pkg);
+    char p[300];
+    snprintf(p, sizeof(p), "/usr/share/aether/apps/%s", pkg);
+    fmt_size(dir_bytes(p), ai_size, sizeof(ai_size));
+    ai_nperm = app_perms(pkg, ai_perms, 8);
+    for (int i = 0; i < ai_nperm; i++) ai_granted[i] = perm_granted(pkg, ai_perms[i]);
+}
 static void launch_raw(const char *exec, const char *pkg) {
     int uid = 0, rooted = 0;
     char apphome[180] = "/home/aether";
+    char hkey[80] = "";
     if (pkg && *pkg) {
-        if (root_granted(pkg)) {
-            rooted = 1; /* root access granted by the Root Manager: stay root, no sandbox UID */
-        } else {
-        uid = pkg_uid(pkg);
         int safe = 1;
         for (const char *q = pkg; *q; q++)
             if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') || *q == '.' || *q == '_' || *q == '-')) safe = 0;
         if (!safe) {
-            /* Security: never fall back to the desktop identity (uid 0) for an
-             * invalid package id -- refuse to launch instead. */
+            /* Security: never fall back to the desktop identity for an invalid package id */
             fprintf(stderr, "aurora-desktop: refusing to launch app with invalid package id '%s'\n", pkg);
             return;
         }
-        snprintf(apphome, sizeof(apphome), "/home/aether/.apps/%s", pkg);
-        char hcmd[260];
-        snprintf(hcmd, sizeof(hcmd), "apphome %s %d", pkg, uid);
-        if (aetherd_cmd(hcmd) != 0) {
-            /* fallback for a root desktop (no aetherd): create it directly */
-            if (geteuid() == 0) {
+        if (root_granted(pkg)) {
+            rooted = 1; /* root access granted by the Root Manager: run as root via aetherd */
+            snprintf(hkey, sizeof(hkey), "%s", pkg);
+            snprintf(apphome, sizeof(apphome), "/home/aether");
+        } else {
+            uid = pkg_uid(pkg);
+            if (uid < 10000 || uid > 59999) {
+                /* UID pool (10000..59999) exhausted: never fall back to the desktop identity */
+                fprintf(stderr, "aurora-desktop: no free app UID for %s — refusing to launch\n", pkg);
+                notify("Cannot start: app UID pool exhausted");
+                return;
+            }
+            char shacct[32] = "";
+            appinfo_get(pkg, "shared_user", shacct, sizeof(shacct));
+            if (shacct[0]) {
+                snprintf(hkey, sizeof(hkey), "shared:%s", shacct);
+                snprintf(apphome, sizeof(apphome), "/home/aether/.apps/shared/%s", shacct);
+            } else {
+                snprintf(hkey, sizeof(hkey), "%s", pkg);
+                snprintf(apphome, sizeof(apphome), "/home/aether/.apps/%s", pkg);
+            }
+            char hcmd[260];
+            snprintf(hcmd, sizeof(hcmd), "apphome %s %d", hkey, uid);
+            if (aetherd_cmd(hcmd) != 0 && geteuid() == 0) {
+                /* fallback for a root desktop (no aetherd): create it directly */
                 mkdir("/home/aether", 0755);
-                mkdir("/home/aether/.apps", 0700);
-                chmod("/home/aether/.apps", 0700);
+                mkdir("/home/aether/.apps", 0711);
+                chown("/home/aether/.apps", 2000, 2000);
+                chmod("/home/aether/.apps", 0711);
+                if (strncmp(hkey, "shared:", 7) == 0) {
+                    mkdir("/home/aether/.apps/shared", 0711);
+                    chown("/home/aether/.apps/shared", 2000, 2000);
+                    chmod("/home/aether/.apps/shared", 0711);
+                }
                 if (mkdir(apphome, 0700) == 0 || errno == EEXIST) { chown(apphome, uid, uid); chmod(apphome, 0700); }
             }
         }
+        /* Sandboxed (and rooted) apps must be spawned by aetherd (root): the desktop runs
+         * as an unprivileged user and cannot setuid() to app UIDs (or 0) by itself. */
+        {
+            const char *as = getenv("AURORA_SOCK");
+            char sock[96] = "/run/aurora.sock";
+            if (as && *as) snprintf(sock, sizeof(sock), "%s", as);
+            char cmd[1900], rb[64];
+            int n = snprintf(cmd, sizeof(cmd), "app-launch %s %d %s %zu %s\n%s",
+                             pkg, rooted ? 0 : uid, hkey, strlen(exec), sock, exec);
+            if (n > 0 && n < (int)sizeof(cmd)) {
+                int sfd = socket(AF_UNIX, SOCK_STREAM, 0);
+                if (sfd >= 0) {
+                    struct sockaddr_un sa;
+                    memset(&sa, 0, sizeof(sa));
+                    sa.sun_family = AF_UNIX;
+                    snprintf(sa.sun_path, sizeof(sa.sun_path), "/run/aetherd.sock");
+                    if (connect(sfd, (struct sockaddr *)&sa, sizeof(sa)) == 0) {
+                        ssize_t wr = write(sfd, cmd, (size_t)n);
+                        ssize_t rd = read(sfd, rb, sizeof(rb) - 1);
+                        close(sfd);
+                        if (wr > 0 && rd > 0) {
+                            rb[rd] = 0;
+                            if (strncmp(rb, "ok", 2) == 0) return; /* launched by aetherd */
+                            fprintf(stderr, "aurora-desktop: app-launch refused: %s", rb);
+                            notify("Launch failed");
+                            return;
+                        }
+                    } else close(sfd);
+                }
+            }
         }
+        if (geteuid() != 0) return; /* cannot enter the sandbox -> do not run as desktop uid */
     }
     pid_t pid = fork();
     if (pid == 0) {
@@ -1926,6 +2086,14 @@ static int perm_prompt_click(int x, int y) {
     }
     return 1;
 }
+/* uninstall through aetherd (runs `aet remove` as root; the desktop user cannot) */
+static void do_uninstall(const char *pkg) {
+    char cmd[200], rb[512];
+    snprintf(cmd, sizeof(cmd), "uninstall %s", pkg);
+    if (aetherd_cmd_str(cmd, rb, sizeof(rb)) == 0) notify("Uninstalled");
+    else notify("Uninstall failed");
+    reload_apps();
+}
 static void menu_geom(int *x, int *y, int *w, int *h) {
     *w = (SW < 340) ? SW - 20 : 280;
     *h = 172;
@@ -1951,36 +2119,33 @@ static int menu_click(int x, int y) {
         ai_open = 1;
         ai_idx = menu_idx;
         menu_open = 0;
-        ai_nperm = 0;
-        if (ai_idx >= 0 && ai_idx < napps && apps[ai_idx].pkg[0]) {
-            ai_nperm = app_perms(apps[ai_idx].pkg, ai_perms, 8);
-            for (int i = 0; i < ai_nperm; i++) ai_granted[i] = perm_granted(apps[ai_idx].pkg, ai_perms[i]);
-        }
+        appinfo_refresh();
         return 1;
     }
     if (y >= my_ + 78 && y < my_ + 112) { /* Uninstall */
         if (menu_idx >= 0 && menu_idx < napps && apps[menu_idx].pkg[0]) {
-            char cmd[256], msg[96];
-            snprintf(cmd, sizeof(cmd), "aet remove '%s'", apps[menu_idx].pkg);
-            launch_app(cmd);
-            snprintf(msg, sizeof(msg), "Uninstalling %.50s", apps[menu_idx].name);
-            notify(msg);
+            do_uninstall(apps[menu_idx].pkg);
         } else {
             notify("System app cannot be uninstalled");
         }
         menu_open = 0;
         menu_idx = -1;
-        reload_apps();
         return 1;
     }
     menu_open = 0;
     return 1;
 }
+static int ai_rows(void) {
+    int r = ai_nperm > 4 ? 4 : ai_nperm;
+    return r < 1 ? 1 : r;
+}
+static int ai_by1(int y) { return y + 134 + ai_rows() * 32 + 6; }
+static int ai_by2(int y) { return ai_by1(y) + 40; }
 static void ai_geom(int *x, int *y, int *w, int *h) {
-    int rows = ai_nperm > 4 ? 4 : ai_nperm;
     *w = (SW < 460) ? SW - 16 : 400;
-    *h = 190 + rows * 32;
-    if (*h > SH - 60) *h = SH - 60;
+    int hh = ai_by2(0) + 34 + 12;
+    if (hh > SH - 8) hh = SH - 8;
+    *h = hh;
     *x = (SW - *w) / 2;
     *y = (SH - *h) / 2;
 }
@@ -1990,58 +2155,81 @@ static void draw_appinfo(unsigned int *s) {
     ai_geom(&x, &y, &w, &h);
     card_box(s, x, y, w, h);
     const char *nm = (ai_idx >= 0 && ai_idx < napps) ? apps[ai_idx].name : "App";
-    text_draw_clip(s, SW, SH, x + 14, y + 10, C_CYAN, nm, w - 28);
-    char t[160];
+    text_draw_clip(s, SW, SH, x + 14, y + 8, C_CYAN, nm, w - 28);
+    char t[220];
     if (ai_idx >= 0 && ai_idx < napps && apps[ai_idx].pkg[0]) {
-        snprintf(t, sizeof(t), "Package: %.60s", apps[ai_idx].pkg);
-        text_draw_clip(s, SW, SH, x + 14, y + 32, C_MUTED, t, w - 28);
-        text_draw(s, SW, SH, x + 14, y + 54, C_TEXT, "Permissions:");
+        const char *pkg = apps[ai_idx].pkg;
+        snprintf(t, sizeof(t), "Package: %.60s", pkg);
+        text_draw_clip(s, SW, SH, x + 14, y + 30, C_MUTED, t, w - 28);
+        snprintf(t, sizeof(t), "Version: %.20s   Size: %s", ai_version[0] ? ai_version : "?", ai_size[0] ? ai_size : "?");
+        text_draw_clip(s, SW, SH, x + 14, y + 50, C_MUTED, t, w - 28);
+        if (ai_shared[0]) snprintf(t, sizeof(t), "Account: shared \"%.20s\"  UID: %d", ai_shared, ai_uid);
+        else snprintf(t, sizeof(t), "Account: private  UID: %d", ai_uid);
+        text_draw_clip(s, SW, SH, x + 14, y + 70, C_TEXT, t, w - 28);
+        if (ai_shared[0]) snprintf(t, sizeof(t), "Data: ~/.apps/shared/%.20s", ai_shared);
+        else snprintf(t, sizeof(t), "Data: ~/.apps/%.60s", pkg);
+        text_draw_clip(s, SW, SH, x + 14, y + 90, C_MUTED, t, w - 28);
+        text_draw(s, SW, SH, x + 14, y + 112, C_TEXT, "Permissions:");
         for (int i = 0; i < ai_nperm && i < 4; i++) {
-            int ry = y + 76 + i * 32;
+            int ry = y + 134 + i * 32;
             snprintf(t, sizeof(t), "%.20s", ai_perms[i]);
             text_draw_clip(s, SW, SH, x + 16, ry + 6, C_TEXT, t, w - 120);
             cbtn(s, x + w - 100, ry, 86, 26, ai_granted[i] ? "Revoke" : "Grant", ai_granted[i] ? 0x1f6b46 : 0x22305f);
         }
-        if (ai_nperm == 0) text_draw(s, SW, SH, x + 16, y + 78, C_MUTED, "(no permissions requested)");
+        if (ai_nperm == 0) text_draw(s, SW, SH, x + 16, y + 136, C_MUTED, "(no permissions requested)");
     } else {
-        text_draw(s, SW, SH, x + 14, y + 36, C_MUTED, "System application (no sandbox)");
+        text_draw(s, SW, SH, x + 14, y + 32, C_MUTED, "System application (no sandbox)");
     }
-    int by = y + h - 46;
-    cbtn(s, x + 14, by, (w - 40) / 2, 34, "Uninstall", 0x5a2330);
-    cbtn(s, x + 26 + (w - 40) / 2, by, (w - 40) / 2, 34, "Close", 0x22305f);
+    int b1 = ai_by1(y), b2 = ai_by2(y);
+    int half = (w - 40) / 2;
+    cbtn(s, x + 14, b1, half, 34, "Clear data", 0x22305f);
+    cbtn(s, x + 26 + half, b1, half, 34, "Uninstall", 0x5a2330);
+    cbtn(s, x + 14, b2, w - 28, 34, "Close", 0x16214a);
 }
 static int appinfo_click(int x, int y) {
     int gx, gy, gw, gh;
     ai_geom(&gx, &gy, &gw, &gh);
     if (x < gx || x > gx + gw || y < gy || y > gy + gh) { ai_open = 0; return 1; }
-    if (ai_idx >= 0 && ai_idx < napps && apps[ai_idx].pkg[0]) {
+    int have = (ai_idx >= 0 && ai_idx < napps && apps[ai_idx].pkg[0]);
+    const char *pkg = have ? apps[ai_idx].pkg : "";
+    if (have) {
         for (int i = 0; i < ai_nperm && i < 4; i++) {
-            int ry = gy + 76 + i * 32;
+            int ry = gy + 134 + i * 32;
             if (y >= ry && y < ry + 26 && x >= gx + gw - 100 && x < gx + gw - 14) {
-                if (ai_granted[i]) perm_revoke(apps[ai_idx].pkg, ai_perms[i]);
-                else perm_grant(apps[ai_idx].pkg, ai_perms[i]);
+                if (ai_granted[i]) perm_revoke(pkg, ai_perms[i]);
+                else perm_grant(pkg, ai_perms[i]);
                 ai_granted[i] = !ai_granted[i];
                 return 1;
             }
         }
     }
-    int by = gy + gh - 46;
-    if (y >= by && y < by + 34) {
-        int half = (gw - 40) / 2;
-        if (x >= gx + 14 && x < gx + 14 + half) { /* Uninstall */
-            if (ai_idx >= 0 && ai_idx < napps && apps[ai_idx].pkg[0]) {
-                char cmd[256];
-                snprintf(cmd, sizeof(cmd), "aet remove '%s'", apps[ai_idx].pkg);
-                launch_app(cmd);
-                notify("Uninstalled");
-            } else notify("System app cannot be uninstalled");
-            ai_open = 0;
-            reload_apps();
-            launcher_open = 1;
+    int b1 = ai_by1(gy), b2 = ai_by2(gy);
+    int half = (gw - 40) / 2;
+    if (y >= b1 && y < b1 + 34) {
+        if (x >= gx + 14 && x < gx + 14 + half) { /* Clear data */
+            if (have) {
+                char cmd[200], key[80], rb[64];
+                char sh[32] = "";
+                appinfo_get(pkg, "shared_user", sh, sizeof(sh));
+                if (sh[0]) snprintf(key, sizeof(key), "shared:%s", sh);
+                else snprintf(key, sizeof(key), "%s", pkg);
+                snprintf(cmd, sizeof(cmd), "clear-data %s", key);
+                if (aetherd_cmd_str(cmd, rb, sizeof(rb)) == 0) notify("App data cleared");
+                else notify("Clear data failed");
+            }
             return 1;
         }
-        if (x >= gx + 26 + half) { ai_open = 0; return 1; }
+        if (x >= gx + 26 + half) { /* Uninstall */
+            if (have) {
+                do_uninstall(pkg);
+                ai_open = 0;
+                launcher_open = 1;
+            } else notify("System app cannot be uninstalled");
+            return 1;
+        }
+        return 1;
     }
+    if (y >= b2 && y < b2 + 34) { ai_open = 0; return 1; }
     return 1;
 }
 static void ow_geom(int *x, int *y, int *w, int *h) {

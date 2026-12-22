@@ -11,6 +11,8 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include "../common/ui.h"
 
 typedef struct { char dev[32]; char name[24]; char model[48]; unsigned long long gb10; } Disk;
@@ -121,9 +123,31 @@ static void start_install(void) {
         close(pfd[0]);
         dup2(pfd[1], 1); dup2(pfd[1], 2);
         close(pfd[1]);
-        setenv("PATH", "/usr/local/bin:/usr/bin:/bin:/sbin:/usr/sbin", 1);
-        execl("/bin/sh", "sh", "/usr/share/aether/sysinstall.sh", disks[sel].dev, (char *)NULL);
-        _exit(127);
+        /* disk installation needs root: aetherd runs aether-sysinstall.sh */
+        char cmd[160];
+        snprintf(cmd, sizeof(cmd), "sysinstall %s", disks[sel].dev);
+        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (fd < 0) { printf("error: cannot open socket\n"); _exit(1); }
+        struct sockaddr_un a;
+        memset(&a, 0, sizeof(a));
+        a.sun_family = AF_UNIX;
+        snprintf(a.sun_path, sizeof(a.sun_path), "/run/aetherd.sock");
+        if (connect(fd, (struct sockaddr *)&a, sizeof(a)) != 0) { printf("error: aetherd is not reachable\n"); _exit(1); }
+        if (write(fd, cmd, strlen(cmd)) <= 0) { printf("error: cannot send request\n"); _exit(1); }
+        char all[3000], rb[256];
+        size_t off = 0;
+        ssize_t n;
+        while ((n = read(fd, rb, sizeof(rb))) > 0)
+            if (off + (size_t)n < sizeof(all) - 1) { memcpy(all + off, rb, (size_t)n); off += (size_t)n; }
+        all[off] = 0;
+        close(fd);
+        int ok = strncmp(all, "ok", 2) == 0;
+        char *msg = all;
+        if (ok) { char *nl = strchr(all, '\n'); if (nl) msg = nl + 1; }
+        if (!msg[0]) msg = "done";
+        fputs(msg, stdout);
+        fflush(stdout);
+        _exit(ok ? 0 : 1);
     }
     close(pfd[1]);
     fcntl(pfd[0], F_SETFL, O_NONBLOCK);

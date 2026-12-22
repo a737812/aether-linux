@@ -29,7 +29,7 @@ env:
   KVER: 6.6.140
   BBVER: 1.36.1
   ZLIBVER: 1.3.1
-  AETHER_VERSION: 2.6.1
+  AETHER_VERSION: 2.7.0
 
 jobs:
   build:
@@ -52,6 +52,7 @@ jobs:
         run: |
           bash tools/test_new_features.sh
           bash tools/test_security.sh
+          bash tools/test_v27.sh
 
       - name: Install cross toolchain and build dependencies
         run: |
@@ -163,7 +164,7 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --title "Aether Linux ${TAG}" \
-              --notes "Aether Linux 2.6.1 \"Nebula\" — arm64 (aarch64) build: Linux 6.6.140 Image + initrd.cpio.gz, static busybox, aetherd/aet/avm/abcc/Aurora Desktop cross built for arm64 (incl. native ARM64 machine-code JIT), arm64 proot rootfs, QEMU serial boot log. 2.6.1 security audit fixes: SO_PEERCRED control socket, device perms, browser execvp, exec_cmd disabled, RSA-only signatures for packages/A-B, fingerprint-bound permissions, kernel 6.6.140." || true
+              --notes "Aether Linux 2.7.0 \"Orion\" — arm64 (aarch64) build: Linux 6.6.140 Image + initrd.cpio.gz, static busybox, aetherd/aet/avm/abcc/Aurora Desktop cross built for arm64 (incl. native ARM64 machine-code JIT), arm64 proot rootfs, QEMU serial boot log. 2.7.0: shared app accounts (prefix + signing key), 50000-UID pool with exhaustion handling, aetherd root jobs (uninstall/install/app-launch/sysinstall/net-save/...), App info page + working uninstall, Developer options page, root-free desktop flows via aetherd." || true
           fi
           shopt -s nullglob
           files=(out/arm64/Image out/arm64/Image.gz out/arm64/initrd.cpio.gz \

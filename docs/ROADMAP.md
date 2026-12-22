@@ -1,6 +1,15 @@
 # Aether Linux 路线图与发布记录
 
-> 当前版本：**2.6.1 "Nebula"**。本文件按时间顺序记录每个版本**已完成**的内容与明确**不做 / 跳过**的事项。
+> 当前版本：**2.7.0 "Orion"**。本文件按时间顺序记录每个版本**已完成**的内容与明确**不做 / 跳过**的事项。
+
+## 2.7.0 "Orion" — 共享账户 · 50k UID 池 · aetherd 特权作业 · 应用详情 / 卸载 · 开发者选项
+
+- [x] **共享账户（shared account）**：`aether.appinfo` 新增 `shared_user=<name>`。加入同一共享账户要求：① **包名前缀相同**（包名最后一个 `.` 之前，如 `com.acme.a` / `com.acme.b` → `com.acme`）② **签名验证密钥相同**（`/var/lib/aet/sigfp.db` 记录验证公钥指纹，无签名或不同密钥拒绝）③ 与组内已有成员一致（`/var/lib/aet/shared.db`：`shared|<账户>|<pkg>|<公钥指纹>`）。共享后：组内应用共用**同一个沙箱 UID**（`uids.db` 的 `shared:<name>` 行与各成员行同值）、**同一个私有目录** `/home/aether/.apps/shared/<name>`（0700，组内可读写；`.apps/shared` 0711 属 2000）、**同一组权限**（`permissions.db` 键 `shared:<name>`，组级授权不做包指纹绑定）。`aet remove` 清理 `shared.db`/`sigfp.db`，卸载组内最后一个成员时回收 `shared:<name>` UID 行与组目录
+- [x] **UID 池扩容与耗尽处理**：应用 UID 池 10000..19999（1 万个）→ **10000..59999（5 万个）**；`aet install` 安装时以**最小空闲**分配并写入 `uids.db`（不再 `max+1` 回绕撞已用 UID）；`aet remove` 回收；池满时 `aet install` 拒绝安装且不留半成品、桌面拒绝启动并提示（**绝不回退 uid 0**）；aetherd 新命令 `uid-alloc <pkg|shared:name>` 为旧包补发 UID；`db_line_remove` 改为流式重写（不再 16KB 截断 50000 行的 `uids.db`）
+- [x] **aetherd 特权作业（桌面用户不再直接跑需 root 的命令）**：新 socket 命令（均需 uid 0 或 2000–9999）：`uninstall <pkg>`、`install <abs path>`、`pkg-install <name>`（商店按仓库名安装）、`repo-update`、`repo-upgrade`、`ab-status`、`ab-rollback`、`clear-data <pkg|shared:name>`、`uid-alloc`、`app-launch <pkg> <uid> <homekey> <len> <sock>\n<exec>`（**以应用沙箱 UID 启动应用**，或 root 仅当 Root Manager 已授权 `root`——此前桌面以普通用户运行，`setuid()` 到应用 UID 实际失败，沙箱未真正生效）、`sysinstall <dev>`（图形安装器）、`mod-enable/mod-disable/mod-install-sample`（Root Manager 模块）、`net-save/net-saveq/net-apply`（写 `/etc/aether/net.conf` 0600 并应用）、`perms-reset`、`clear-cache`；`unlock/relock-bootloader` 与 `soft-reboot` 也接受桌面用户（UI 有确认）
+- [x] **应用详情 / 长按卸载**：长按菜单与 App info 的 Uninstall 改走 aetherd（此前桌面用户跑 `aet remove` 必然失败）；App info 页面补全：版本、大小（递归统计应用目录）、UID、账户（私有 / 共享账户名）、数据目录、权限 Grant/Revoke、**Clear data**、Uninstall、Close
+- [x] **设置 → 开发者选项**：系统信息（版本、内核、SELinux 状态、已用 UID / 50000、已装包数、A/B active/pending、根分区用量），开关（USB 调试、显示布局边界，写 desktop.conf），工具（重置所有权限、清空 AOT 缓存、导出系统日志到 `~/aether-logs-<ts>.txt`）；系统更新的检查/升级、A/B 状态/回滚、网络应用/保存全部走 aetherd
+- [x] **其他**：安装器、软件商店、图形安装器、Root Manager 模块与网络设置均通过 aetherd 执行 root 操作；`aetherd` 日志同时写 `/var/log/aether.log`（0644，日志查看器可读）；新增 `tools/test_v27.sh`（共享账户前缀/签名校验、UID 池最小空闲/回收/耗尽、大 `uids.db` 不截断、静态检查）并接入 CI
 
 ## 2.6.1 "Nebula" — 安全审计修复（S1–S6 · H1–H4 · M3/M7/M8/M9）
 

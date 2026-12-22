@@ -2,15 +2,15 @@
    Aether Linux for Android - core.js
    Utilities, persistent store, toasts, modal, SVG icon set and the
    wrapper around the Java side (window.Aether -> AT.bridge).
-   Aether Linux 2.6.1 "Nebula" edition.
+   Aether Linux 2.7.0 "Orion" edition.
    ===================================================================== */
 (function (root) {
   'use strict';
 
   var AT = root.AT = root.AT || {};
 
-  AT.VERSION = '2.6.1';
-  AT.CODENAME = 'Nebula';
+  AT.VERSION = '2.7.0';
+  AT.CODENAME = 'Orion';
   AT.BUILD = 3;
 
   // ------------------------------------------------- tiny ES5-safe polyfills

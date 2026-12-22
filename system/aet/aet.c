@@ -20,8 +20,9 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
+#include <ctype.h>
 
-#define VERSION "2.6.1"
+#define VERSION "2.7.0"
 
 static const char *g_root = "";
 static char g_rootbuf[512];
@@ -485,22 +486,22 @@ static int pkg_name_safe(const char *n) {
 static void db_line_remove(const char *path, const char *key) {
     FILE *f = fopen(path, "r");
     if (!f) return;
-    static char keep[16384];
-    size_t kl = 0;
-    char line[512];
+    char tmp[700];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE *w = fopen(tmp, "w");
+    if (!w) { fclose(f); return; }
+    char line[1024];
     while (fgets(line, sizeof(line), f)) {
-        char cp[512];
+        char cp[1024];
         snprintf(cp, sizeof(cp), "%s", line);
         char *b = strchr(cp, '|');
         if (b) *b = 0;
         if (strcmp(cp, key) == 0) continue;
-        size_t l = strlen(line);
-        if (kl + l + 1 < sizeof(keep)) { memcpy(keep + kl, line, l); kl += l; }
+        fputs(line, w);
     }
     fclose(f);
-    keep[kl] = 0;
-    f = fopen(path, "w");
-    if (f) { fwrite(keep, 1, kl, f); fclose(f); }
+    fclose(w);
+    rename(tmp, path);
 }
 /* /var/lib/aet/pkgfp.db: <pkg>|<sha256 of the installed package file> */
 static void pkgfp_set(const char *pkg, const char *fp) {
@@ -744,9 +745,182 @@ static void try_aot(const char *id, const char *abcpath, const char *oatpath) {
     }
 }
 
+/* ==================== v2.7.0: UID pool (10000..59999) + shared accounts ==================== */
+#define AET_UID_MIN 10000
+#define AET_UID_MAX 59999
+
+/* package prefix: everything before the last '.' (e.g. com.acme.foo -> com.acme) */
+static void pkg_prefix_of(const char *pkg, char *out, size_t osz) {
+    const char *dot = strrchr(pkg, '.');
+    if (!dot || dot == pkg) { snprintf(out, osz, "%s", pkg); return; }
+    size_t l = (size_t)(dot - pkg);
+    if (l >= osz) l = osz - 1;
+    memcpy(out, pkg, l);
+    out[l] = 0;
+}
+/* verify-key fingerprint (sha256 of the RSA modulus used to verify signatures, 32 hex) */
+static void repo_pub_fp(char *out, size_t osz) {
+    char pubhex[520];
+    snprintf(pubhex, sizeof(pubhex), "%s", DEFAULT_RSA_N);
+    char ppath[600];
+    snprintf(ppath, sizeof(ppath), "%s", rp("/etc/aether/repo.pub"));
+    FILE *pf = fopen(ppath, "r");
+    if (pf) {
+        char pl[600];
+        if (fgets(pl, sizeof(pl), pf)) {
+            size_t l = strlen(pl);
+            while (l > 0 && (pl[l - 1] == '\n' || pl[l - 1] == '\r' || pl[l - 1] == ' ')) pl[--l] = 0;
+            if (l == 512) snprintf(pubhex, sizeof(pubhex), "%s", pl);
+        }
+        fclose(pf);
+    }
+    char h[65];
+    sha256_hex((const unsigned char *)pubhex, strlen(pubhex), h);
+    snprintf(out, osz, "%.32s", h);
+}
+static int uids_lookup(const char *path, const char *key) {
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    char line[256];
+    int found = 0;
+    while (fgets(line, sizeof(line), f)) {
+        char *bar = strchr(line, '|');
+        if (!bar) continue;
+        *bar = 0;
+        if (strcmp(line, key) == 0) { found = atoi(bar + 1); break; }
+    }
+    fclose(f);
+    return found;
+}
+/* allocate the smallest free UID in [AET_UID_MIN, AET_UID_MAX]; 0 = pool exhausted */
+static int aet_uid_alloc(const char *key) {
+    char path[600];
+    snprintf(path, sizeof(path), "%s/var/lib/aet/uids.db", root());
+    mkdir_p(rp("/var/lib/aet"));
+    int existing = uids_lookup(path, key);
+    if (existing >= AET_UID_MIN && existing <= AET_UID_MAX) return existing;
+    static unsigned char used[AET_UID_MAX - AET_UID_MIN + 1];
+    memset(used, 0, sizeof(used));
+    FILE *f = fopen(path, "r");
+    char line[256];
+    if (f) {
+        while (fgets(line, sizeof(line), f)) {
+            char *bar = strchr(line, '|');
+            if (!bar) continue;
+            int u = atoi(bar + 1);
+            if (u >= AET_UID_MIN && u <= AET_UID_MAX) used[u - AET_UID_MIN] = 1;
+        }
+        fclose(f);
+    }
+    int pick = 0;
+    for (int i = 0; i <= AET_UID_MAX - AET_UID_MIN; i++) if (!used[i]) { pick = AET_UID_MIN + i; break; }
+    if (!pick) return 0;
+    f = fopen(path, "a");
+    if (f) { fprintf(f, "%s|%d\n", key, pick); fclose(f); }
+    return pick;
+}
+static void aet_uid_set(const char *key, int uid) {
+    char path[600];
+    snprintf(path, sizeof(path), "%s/var/lib/aet/uids.db", root());
+    mkdir_p(rp("/var/lib/aet"));
+    if (uids_lookup(path, key) > 0) return;
+    FILE *f = fopen(path, "a");
+    if (f) { fprintf(f, "%s|%d\n", key, uid); fclose(f); }
+}
+/* shared.db rows: shared|<account>|<pkg>|<pubkey_fp> -- every member must share the
+ * package prefix AND the signing key of the existing group members. */
+static int shared_check(const char *group, const char *pkg, const char *fp, char *err, size_t esz) {
+    char path[600];
+    snprintf(path, sizeof(path), "%s/var/lib/aet/shared.db", root());
+    char mypfx[128];
+    pkg_prefix_of(pkg, mypfx, sizeof(mypfx));
+    FILE *f = fopen(path, "r");
+    if (!f) return 1;
+    char line[512];
+    int rc = 1;
+    while (rc && fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (strncmp(line, "shared|", 7) != 0) continue;
+        char buf[512];
+        snprintf(buf, sizeof(buf), "%s", line + 7);
+        char *p = strchr(buf, '|');
+        if (!p) continue;
+        *p++ = 0;
+        char *lfp = strchr(p, '|');
+        if (!lfp) continue;
+        *lfp++ = 0;
+        if (strcmp(buf, group) != 0) continue;
+        if (strcmp(lfp, fp) != 0) {
+            snprintf(err, esz, "shared account '%s' is bound to a different signing key", group);
+            rc = 0;
+        } else {
+            char opfx[128];
+            pkg_prefix_of(p, opfx, sizeof(opfx));
+            if (strcmp(opfx, mypfx) != 0) {
+                snprintf(err, esz, "shared account '%s' requires package prefix '%s' (got '%s')", group, opfx, mypfx);
+                rc = 0;
+            }
+        }
+    }
+    fclose(f);
+    return rc;
+}
+static void shared_add(const char *group, const char *pkg, const char *fp) {
+    char path[600];
+    snprintf(path, sizeof(path), "%s/var/lib/aet/shared.db", root());
+    mkdir_p(rp("/var/lib/aet"));
+    char want[512];
+    snprintf(want, sizeof(want), "shared|%s|%s|%s", group, pkg, fp);
+    FILE *f = fopen(path, "r");
+    if (f) {
+        char line[512];
+        int dup = 0;
+        while (fgets(line, sizeof(line), f)) { line[strcspn(line, "\r\n")] = 0; if (strcmp(line, want) == 0) { dup = 1; break; } }
+        fclose(f);
+        if (dup) return;
+    }
+    f = fopen(path, "a");
+    if (f) { fprintf(f, "%s\n", want); fclose(f); }
+}
+static void shared_remove_pkg(const char *pkg) {
+    char path[600];
+    snprintf(path, sizeof(path), "%s/var/lib/aet/shared.db", root());
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    char tmp[700];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE *w = fopen(tmp, "w");
+    if (!w) { fclose(f); return; }
+    char line[512];
+    while (fgets(line, sizeof(line), f)) {
+        char buf[512];
+        snprintf(buf, sizeof(buf), "%s", line);
+        buf[strcspn(buf, "\r\n")] = 0;
+        int drop = 0;
+        if (strncmp(buf, "shared|", 7) == 0) {
+            char *g = buf + 7;
+            char *p = strchr(g, '|');
+            if (p) { *p++ = 0; char *e = strchr(p, '|'); if (e) *e = 0; if (strcmp(p, pkg) == 0) drop = 1; }
+        }
+        if (!drop) fputs(line, w);
+    }
+    fclose(f);
+    fclose(w);
+    rename(tmp, path);
+}
+static void sigfp_set(const char *pkg, const char *fp) {
+    char path[600];
+    snprintf(path, sizeof(path), "%s/var/lib/aet/sigfp.db", root());
+    mkdir_p(rp("/var/lib/aet"));
+    db_line_remove(path, pkg);
+    FILE *f = fopen(path, "a");
+    if (f) { fprintf(f, "%s|%s\n", pkg, fp); fclose(f); }
+}
+
 static int install_file(const char *path, int depth) {
     /* Security: every package must carry a valid RSA-2048 signature (<path>.sig).
      * The only bypass is the explicit developer switch AETHER_ALLOW_UNSIGNED=1. */
+    char sigfp[40] = "";
     {
         char sigp[1400];
         snprintf(sigp, sizeof(sigp), "%s.sig", path);
@@ -761,7 +935,7 @@ static int install_file(const char *path, int depth) {
                                 "(sign with tools/sign_repo.py)\n", vr == 0 ? "missing" : "INVALID", path);
                 return 1;
             }
-        }
+        } else repo_pub_fp(sigfp, sizeof(sigfp));
     }
     char pkgfp[80] = "";
     {
@@ -788,6 +962,36 @@ static int install_file(const char *path, int depth) {
     if (db_find(name, &old)) {
         if (strcmp(old.version, version) == 0) { printf("aet: %s %s is already installed\n", name, version); list_free(&l); return 0; }
         printf("aet: upgrading %s %s -> %s\n", name, old.version, version);
+    }
+    char shared_user[64] = "";
+    int pkg_uid_num = 0;
+    if (is_app) {
+        meta_get(&l, "shared_user", shared_user, sizeof(shared_user));
+        if (shared_user[0]) {
+            if (!pkg_name_safe(shared_user) || !isalpha((unsigned char)shared_user[0])) {
+                fprintf(stderr, "aet: invalid shared_user '%s' — refusing\n", shared_user);
+                list_free(&l); return 1;
+            }
+            if (!sigfp[0]) {
+                fprintf(stderr, "aet: shared_user '%s' requires a valid RSA signature — refusing\n", shared_user);
+                list_free(&l); return 1;
+            }
+            char err[256] = "";
+            if (!shared_check(shared_user, name, sigfp, err, sizeof(err))) {
+                fprintf(stderr, "aet: shared account rejected: %s\n", err);
+                list_free(&l); return 1;
+            }
+            char key[128];
+            snprintf(key, sizeof(key), "shared:%s", shared_user);
+            pkg_uid_num = aet_uid_alloc(key);
+        } else {
+            pkg_uid_num = aet_uid_alloc(name);
+        }
+        if (pkg_uid_num < AET_UID_MIN) {
+            fprintf(stderr, "aet: app UID pool (%d..%d) exhausted — cannot install %s\n",
+                    AET_UID_MIN, AET_UID_MAX, name);
+            list_free(&l); return 1;
+        }
     }
     int failed = 0;
     ensure_deps(&l, depth, &failed);
@@ -880,6 +1084,12 @@ static int install_file(const char *path, int depth) {
         write_file(lpath, flist, strlen(flist), 0644);
         db_add(name, version, "application", desc);
         if (pkgfp[0]) pkgfp_set(name, pkgfp);
+        if (sigfp[0]) sigfp_set(name, sigfp);
+        if (shared_user[0]) {
+            shared_add(shared_user, name, sigfp);
+            aet_uid_set(name, pkg_uid_num);
+            printf("aet: shared account '%s' (uid %d)\n", shared_user, pkg_uid_num);
+        }
         printf("aet: installed application %s %s (%s)\n", name, version, mode[0] ? mode : "native");
     }
     free(flist);
@@ -942,6 +1152,52 @@ static int cmd_remove(const char *name) {
         db_line_remove(d, name);
         snprintf(d, sizeof(d), "%s/var/lib/aet/pkgfp.db", root());
         db_line_remove(d, name);
+        snprintf(d, sizeof(d), "%s/var/lib/aet/sigfp.db", root());
+        db_line_remove(d, name);
+        /* shared accounts: drop this package's row; if it was the last member of a
+         * group, recycle the group UID row (shared:<name>) and the group data dir. */
+        {
+            char sp[600];
+            snprintf(sp, sizeof(sp), "%s/var/lib/aet/shared.db", root());
+            char groups[8][96];
+            int ng = 0;
+            char line[512];
+            FILE *sf = fopen(sp, "r");
+            if (sf) {
+                while (fgets(line, sizeof(line), sf)) {
+                    if (strncmp(line, "shared|", 7) != 0) continue;
+                    char g[96] = "", pp[128] = "";
+                    if (sscanf(line + 7, "%95[^|]|%127[^|]", g, pp) == 2 && strcmp(pp, name) == 0) {
+                        int dup = 0;
+                        for (int i = 0; i < ng; i++) if (strcmp(groups[i], g) == 0) dup = 1;
+                        if (!dup && ng < 8) snprintf(groups[ng++], sizeof(groups[0]), "%s", g);
+                    }
+                }
+                fclose(sf);
+            }
+            shared_remove_pkg(name);
+            for (int i = 0; i < ng; i++) {
+                int still = 0;
+                sf = fopen(sp, "r");
+                if (sf) {
+                    size_t gl = strlen(groups[i]);
+                    while (fgets(line, sizeof(line), sf)) {
+                        if (strncmp(line, "shared|", 7) == 0 && strncmp(line + 7, groups[i], gl) == 0 && line[7 + gl] == '|') { still = 1; break; }
+                    }
+                    fclose(sf);
+                }
+                if (!still) {
+                    char key[128];
+                    snprintf(key, sizeof(key), "shared:%s", groups[i]);
+                    char up[600];
+                    snprintf(up, sizeof(up), "%s/var/lib/aet/uids.db", root());
+                    db_line_remove(up, key);
+                    char dd[700];
+                    snprintf(dd, sizeof(dd), "%s/home/aether/.apps/shared/%s", root(), groups[i]);
+                    rm_rf(dd);
+                }
+            }
+        }
     }
     printf("aet: removed %s\n", name);
     return 0;
@@ -1075,7 +1331,7 @@ static int cmd_init(int argc, char **argv) {
     char buf[1024], id[160];
     snprintf(id, sizeof(id), "org.example.%s", name);
     snprintf(buf, sizeof(buf),
-             "type=application\nid=%s\nname=%s\nversion=2.6.1\ndescription=%s demo app\n"
+             "type=application\nid=%s\nname=%s\nversion=2.7.0\ndescription=%s demo app\n"
              "mode=bytecode\nentry=code/app.abc\ncategory=Utility\npermissions=gui\n",
              id, name, name);
     if (write_file(p, buf, strlen(buf), 0644) < 0) { fprintf(stderr, "aet: cannot write %s\n", p); return 1; }
@@ -1307,7 +1563,7 @@ int main(int argc, char **argv) {
     }
     const char *cmd = argv[1];
     if (strcmp(cmd, "version") == 0 || strcmp(cmd, "--version") == 0) {
-        printf("aet %s (Aether Linux 2.6.1 Nebula)\n", VERSION);
+        printf("aet %s (Aether Linux 2.7.0 Orion)\n", VERSION);
         return 0;
     }
     if (strcmp(cmd, "build") == 0) return cmd_build(argc, argv);

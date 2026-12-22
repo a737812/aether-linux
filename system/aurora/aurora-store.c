@@ -11,6 +11,8 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <sys/wait.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include "../common/ui.h"
 
 #define MAX_ITEMS 96
@@ -177,6 +179,32 @@ static const char *last_line(const char *buf) {
     return out;
 }
 
+/* child side: ask aetherd (root) to run a privileged package job and stream its reply */
+static void daemon_exec(const char *cmd) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) { printf("error: cannot open socket\n"); _exit(1); }
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof(a));
+    a.sun_family = AF_UNIX;
+    snprintf(a.sun_path, sizeof(a.sun_path), "/run/aetherd.sock");
+    if (connect(fd, (struct sockaddr *)&a, sizeof(a)) != 0) { printf("error: aetherd is not reachable\n"); _exit(1); }
+    if (write(fd, cmd, strlen(cmd)) <= 0) { printf("error: cannot send request\n"); _exit(1); }
+    char all[2048], rb[256];
+    size_t off = 0;
+    ssize_t n;
+    while ((n = read(fd, rb, sizeof(rb))) > 0) {
+        if (off + (size_t)n < sizeof(all) - 1) { memcpy(all + off, rb, (size_t)n); off += (size_t)n; }
+    }
+    all[off] = 0;
+    close(fd);
+    int ok = strncmp(all, "ok", 2) == 0;
+    char *msg = all;
+    if (ok) { char *nl = strchr(all, '\n'); if (nl) msg = nl + 1; }
+    if (!msg[0]) msg = "done";
+    fputs(msg, stdout);
+    fflush(stdout);
+    _exit(ok ? 0 : 1);
+}
 static void start_job(int kind, const char *name) {
     if (job_pid > 0) {
         snprintf(status, sizeof(status), "Busy: %s ...", job_kind == 2 ? "refreshing repositories" : job_name);
@@ -203,11 +231,12 @@ static void start_job(int kind, const char *name) {
         close(pfd[0]);
         dup2(pfd[1], 1); dup2(pfd[1], 2);
         close(pfd[1]);
-        setenv("PATH", "/usr/local/bin:/usr/bin:/bin:/sbin:/usr/sbin", 1);
-        setenv("HOME", "/home/aether", 1);
-        if (kind == 1) execlp(aet_bin(), "aet", "install", name, (char *)NULL);
-        else if (kind == 3) execlp(aet_bin(), "aet", "remove", target, (char *)NULL);
-        else execlp(aet_bin(), "aet", "update", (char *)NULL);
+        /* package jobs need root: aet install/remove/update go through aetherd */
+        char cmd[256];
+        if (kind == 1) snprintf(cmd, sizeof(cmd), "pkg-install %s", name ? name : "");
+        else if (kind == 3) snprintf(cmd, sizeof(cmd), "uninstall %s", target);
+        else snprintf(cmd, sizeof(cmd), "repo-update");
+        daemon_exec(cmd);
         _exit(127);
     }
     close(pfd[1]);

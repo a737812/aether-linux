@@ -45,10 +45,10 @@
           }).join('\n\n');
         }
         return {
-          'welcome.txt': 'Welcome to Aether Linux 2.6.1 "Nebula".\n' +
+          'welcome.txt': 'Welcome to Aether Linux 2.7.0 "Orion".\n' +
             'This handheld runs the Aether runtime on top of Android.\n' +
             'Open the Repository app to install packages from the official or community sources.',
-          'aether-release': 'NAME="Aether Linux"\nVERSION="2.6.1"\nCODENAME="Nebula"\nID=aether\nPRETTY_NAME="Aether Linux 2.6.1 (Nebula)"',
+          'aether-release': 'NAME="Aether Linux"\nVERSION="2.7.0"\nCODENAME="Orion"\nID=aether\nPRETTY_NAME="Aether Linux 2.7.0 (Orion)"',
           'notes.txt': noteText || '(no notes yet - create one in the Notes app)'
         };
       }

@@ -92,6 +92,21 @@ static int aetherd_perm(const char *pkg, int on) {
     close(fd);
     return (w > 0 && r > 0 && strncmp(rb, "ok", 2) == 0) ? 0 : -1;
 }
+/* generic aetherd command (module toggles, sample module) */
+static int root_daemon_cmd(const char *cmd) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof(a));
+    a.sun_family = AF_UNIX;
+    snprintf(a.sun_path, sizeof(a.sun_path), "/run/aetherd.sock");
+    if (connect(fd, (struct sockaddr *)&a, sizeof(a)) != 0) { close(fd); return -1; }
+    ssize_t w = write(fd, cmd, strlen(cmd));
+    char rb[64];
+    ssize_t r = read(fd, rb, sizeof(rb) - 1);
+    close(fd);
+    return (w > 0 && r > 0 && strncmp(rb, "ok", 2) == 0) ? 0 : -1;
+}
 static void grant_root(const char *pkg) {
     if (aetherd_perm(pkg, 1) == 0) return;
     FILE *f = fopen(perm_db, "a");
@@ -285,8 +300,13 @@ static void click(int x, int y) {
         if (y >= ry && y < ry + 30 && x >= W - 104 && x < W - 18) {
             char flag[360];
             snprintf(flag, sizeof(flag), "%s/%s/disabled", mod_dir, mods[i].id);
-            if (mods[i].disabled) unlink(flag);
-            else { FILE *f = fopen(flag, "w"); if (f) fclose(f); }
+            char mc[128];
+            snprintf(mc, sizeof(mc), "%s %s", mods[i].disabled ? "mod-enable" : "mod-disable", mods[i].id);
+            if (root_daemon_cmd(mc) != 0) {
+                /* fallback when running as root without aetherd */
+                if (mods[i].disabled) unlink(flag);
+                else { FILE *f = fopen(flag, "w"); if (f) fclose(f); }
+            }
             snprintf(status, sizeof(status), "%s %s (takes effect on next boot / soft reboot)",
                      mods[i].disabled ? "Enabled" : "Disabled", mods[i].name);
             return;
@@ -295,10 +315,13 @@ static void click(int x, int y) {
     if (!sample_installed) {
         int ry = my + 24 + (nmods < mvis ? nmods : mvis) * 34;
         if (y >= ry && y < ry + 30 && x >= 10 && x < W - 10) {
-            char sc[700];
-            snprintf(sc, sizeof(sc), "mkdir -p '%s' && cp -a '%s' '%s/sample'", mod_dir, sample_mod, mod_dir);
-            int r = system(sc);
-            (void)r;
+            if (root_daemon_cmd("mod-install-sample") != 0) {
+                /* fallback when running as root without aetherd */
+                char sc[700];
+                snprintf(sc, sizeof(sc), "mkdir -p '%s' && cp -a '%s' '%s/sample'", mod_dir, sample_mod, mod_dir);
+                int r = system(sc);
+                (void)r;
+            }
             set_status("Sample module installed - enable it above, then Soft reboot", 1);
             return;
         }

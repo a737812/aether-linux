@@ -12,6 +12,9 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <dirent.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/statvfs.h>
 #include "../common/ui.h"
 
 #define PAGE_HOME    0
@@ -21,6 +24,7 @@
 #define PAGE_UPDATE  4
 #define PAGE_ABOUT   5
 #define PAGE_NETWORK 6
+#define PAGE_DEV     7
 
 #define ACCENT_CYAN   0x7df9ffu
 #define ACCENT_BLUE   0x5b8cffu
@@ -33,6 +37,8 @@ static Ui ui;
 static int page = PAGE_HOME;
 static void render_network(void);
 static void click_network(int x, int y);
+static void render_dev(void);
+static void click_dev(int x, int y);
 static char status[192] = "";
 static int status_kind = 0; /* 0 info, 1 ok, 2 error */
 
@@ -46,10 +52,11 @@ static const char *nav_vals[]   = { "both", "buttons", "gesture", "off" };
 static const char *nav_labels[] = { "3-button bar + gestures", "3-button bar only", "Gestures only (full-screen)", "Off" };
 #define NUM_NAV 4
 
-static const char *home_titles[] = { "Display", "Appearance", "Navigation", "System Update", "About", "Network" };
+static const char *home_titles[] = { "Display", "Appearance", "Navigation", "System Update", "About", "Network", "Developer options" };
 static const char *home_subs[]   = { "Brightness, volume & screen", "Wallpaper & accent colour", "Phone navigation: buttons / gestures",
-                                      "Check and install updates in one tap", "Version & system information", "Ethernet status & DHCP" };
-#define NUM_HOME 6
+                                      "Check and install updates in one tap", "Version & system information", "Ethernet status & DHCP",
+                                      "System stats, app UIDs, reset tools & logs" };
+#define NUM_HOME 7
 
 /* ---------------- desktop.conf ---------------- */
 static const char *conf_path(void) {
@@ -115,6 +122,55 @@ static int job_kind = 0; /* 1 = check, 2 = install all */
 static char job_out[4096];
 static size_t job_olen = 0;
 
+/* child side: send one privileged command to aetherd and stream its reply */
+static void daemon_exec(const char *cmd) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) { printf("error: cannot open socket\n"); _exit(1); }
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof(a));
+    a.sun_family = AF_UNIX;
+    snprintf(a.sun_path, sizeof(a.sun_path), "/run/aetherd.sock");
+    if (connect(fd, (struct sockaddr *)&a, sizeof(a)) != 0) { printf("error: aetherd is not reachable\n"); _exit(1); }
+    if (write(fd, cmd, strlen(cmd)) <= 0) { printf("error: cannot send request\n"); _exit(1); }
+    char all[2048], rb[256];
+    size_t off = 0;
+    ssize_t n;
+    while ((n = read(fd, rb, sizeof(rb))) > 0) {
+        if (off + (size_t)n < sizeof(all) - 1) { memcpy(all + off, rb, (size_t)n); off += (size_t)n; }
+    }
+    all[off] = 0;
+    close(fd);
+    int ok = strncmp(all, "ok", 2) == 0;
+    char *msg = all;
+    if (ok) {
+        char *nl = strchr(all, '\n');
+        if (nl) msg = nl + 1;
+    }
+    if (!msg[0]) msg = "done";
+    fputs(msg, stdout);
+    fflush(stdout);
+    _exit(ok ? 0 : 1);
+}
+/* async job that runs a privileged aetherd command (aet update/upgrade/ab, network) */
+static void start_daemon_cmd(int kind, const char *dcmd, const char *msg) {
+    if (job_pid > 0) { snprintf(status, sizeof(status), "Busy, please wait..."); status_kind = 0; return; }
+    int pfd[2];
+    if (pipe(pfd) < 0) return;
+    pid_t p = fork();
+    if (p == 0) {
+        close(pfd[0]);
+        dup2(pfd[1], 1); dup2(pfd[1], 2);
+        close(pfd[1]);
+        daemon_exec(dcmd);
+        _exit(127);
+    }
+    close(pfd[1]);
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    job_pid = p; job_fd = pfd[0]; job_kind = kind;
+    job_olen = 0; job_out[0] = 0;
+    snprintf(status, sizeof(status), "%s", msg);
+    status_kind = 0;
+}
 static void start_cmd(int kind, const char *shcmd, const char *msg) {
     if (job_pid > 0) { snprintf(status, sizeof(status), "Busy, please wait..."); status_kind = 0; return; }
     int pfd[2];
@@ -363,7 +419,7 @@ static void render_nav(void) {
 static void render_update(void) {
     int W = ui.w, H = ui.h;
     draw_header("System Update");
-    char ver[64] = "2.6.1";
+    char ver[64] = "2.7.0";
     first_line_of("/etc/aether/version", ver, sizeof(ver));
     char t[128];
     snprintf(t, sizeof(t), "Installed: %s", ver);
@@ -409,11 +465,206 @@ static void render_update(void) {
     draw_status();
 }
 
+/* ---------------- Developer options (v2.7.0) ---------------- */
+static int settings_daemon_cmd(const char *cmd) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof(a));
+    a.sun_family = AF_UNIX;
+    snprintf(a.sun_path, sizeof(a.sun_path), "/run/aetherd.sock");
+    if (connect(fd, (struct sockaddr *)&a, sizeof(a)) != 0) { close(fd); return -1; }
+    ssize_t w = write(fd, cmd, strlen(cmd));
+    char rb[256];
+    ssize_t r = read(fd, rb, sizeof(rb) - 1);
+    close(fd);
+    if (w <= 0 || r <= 0) return -1;
+    rb[r] = 0;
+    return strncmp(rb, "ok", 2) == 0 ? 0 : -1;
+}
+static int dev_read_int(const char *path, int def) {
+    FILE *f = fopen(path, "r");
+    if (!f) return def;
+    int v = def;
+    if (fscanf(f, "%d", &v) != 1) v = def;
+    fclose(f);
+    return v;
+}
+static int dev_read_line(const char *path, char *out, size_t osz) {
+    if (osz) out[0] = 0;
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    if (fgets(out, (int)osz, f)) {
+        size_t l = strlen(out);
+        while (l > 0 && (out[l - 1] == '\n' || out[l - 1] == '\r')) out[--l] = 0;
+    }
+    fclose(f);
+    return 0;
+}
+static int dev_count_lines(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    int n = 0, c;
+    while ((c = fgetc(f)) != EOF) if (c == '\n') n++;
+    fclose(f);
+    return n;
+}
+static void dev_uid_stats(int *unique, int *entries) {
+    static unsigned char used[50000];
+    memset(used, 0, sizeof(used));
+    *unique = 0; *entries = 0;
+    FILE *f = fopen("/var/lib/aet/uids.db", "r");
+    if (!f) return;
+    char line[200];
+    while (fgets(line, sizeof(line), f)) {
+        char *b = strchr(line, '|');
+        if (!b) continue;
+        (*entries)++;
+        int u = atoi(b + 1);
+        if (u >= 10000 && u <= 59999 && !used[u - 10000]) { used[u - 10000] = 1; (*unique)++; }
+    }
+    fclose(f);
+}
+static void dev_export_logs(void) {
+    time_t now = time(NULL);
+    char path[240];
+    const char *home = getenv("HOME");
+    if (!home || !*home) home = "/home/aether";
+    snprintf(path, sizeof(path), "%s/aether-logs-%ld.txt", home, (long)now);
+    FILE *o = fopen(path, "w");
+    if (!o) {
+        snprintf(path, sizeof(path), "/tmp/aether-logs-%ld.txt", (long)now);
+        o = fopen(path, "w");
+    }
+    if (!o) {
+        snprintf(status, sizeof(status), "Export failed: cannot write a log file");
+        status_kind = 2;
+        return;
+    }
+    const char *srcs[] = { "/etc/aether/version", "/proc/version", "/proc/uptime",
+                           "/var/lib/aet/installed.db", "/var/lib/aet/uids.db",
+                           "/var/log/aether.log", NULL };
+    fprintf(o, "===== Aether Linux system log export =====\n");
+    for (int i = 0; srcs[i]; i++) {
+        fprintf(o, "\n===== %s =====\n", srcs[i]);
+        FILE *f = fopen(srcs[i], "r");
+        if (!f) { fprintf(o, "(not readable)\n"); continue; }
+        char b[512];
+        size_t n;
+        while ((n = fread(b, 1, sizeof(b), f)) > 0) fwrite(b, 1, n, o);
+        fclose(f);
+    }
+    fclose(o);
+    snprintf(status, sizeof(status), "Logs exported to %s", path);
+    status_kind = 1;
+}
+static void render_dev(void) {
+    int W = ui.w;
+    draw_header("Developer options");
+    char ver[64] = "2.7.0", kern[96] = "", t[240];
+    first_line_of("/etc/aether/version", ver, sizeof(ver));
+    first_line_of("/proc/sys/kernel/osrelease", kern, sizeof(kern));
+    int y = 40;
+    snprintf(t, sizeof(t), "Build: Aether Linux %s (Aurora Desktop 2.7.0 \"Orion\")", ver);
+    fit(16, y, UI_TEXT, t, W - 32); y += 18;
+    snprintf(t, sizeof(t), "Kernel: Linux %s", kern);
+    fit(16, y, UI_TEXT, t, W - 32); y += 18;
+    int enf = dev_read_int("/sys/fs/selinux/enforce", -1);
+    snprintf(t, sizeof(t), "SELinux: %s", enf == 1 ? "Enforcing" : (enf == 0 ? "Permissive" : "unavailable"));
+    fit(16, y, UI_TEXT, t, W - 32); y += 18;
+    int uniq = 0, ents = 0;
+    dev_uid_stats(&uniq, &ents);
+    snprintf(t, sizeof(t), "App UID pool: %d / 50000 used (range 10000..59999)", uniq);
+    fit(16, y, UI_TEXT, t, W - 32); y += 18;
+    int apps = dev_count_lines("/var/lib/aet/installed.db");
+    snprintf(t, sizeof(t), "Installed packages: %d", apps < 0 ? 0 : apps);
+    fit(16, y, UI_TEXT, t, W - 32); y += 18;
+    char act[8] = "", pend[8] = "";
+    dev_read_line("/var/lib/aet/ab/active", act, sizeof(act));
+    dev_read_line("/var/lib/aet/ab/pending", pend, sizeof(pend));
+    if (!act[0]) snprintf(act, sizeof(act), "?");
+    if (pend[0]) snprintf(t, sizeof(t), "A/B system: active slot %s, pending slot %s", act, pend);
+    else snprintf(t, sizeof(t), "A/B system: active slot %s, no pending update", act);
+    fit(16, y, UI_TEXT, t, W - 32); y += 18;
+    struct statvfs sv;
+    if (statvfs("/", &sv) == 0 && sv.f_blocks) {
+        unsigned long long total = (unsigned long long)sv.f_blocks * sv.f_frsize;
+        unsigned long long freeb = (unsigned long long)sv.f_bavail * sv.f_frsize;
+        int pct = (int)((total - freeb) * 100 / total);
+        snprintf(t, sizeof(t), "Root filesystem: %d%% used, %llu MB free", pct, freeb / (1024 * 1024));
+    } else snprintf(t, sizeof(t), "Root filesystem: unknown");
+    fit(16, y, UI_TEXT, t, W - 32);
+
+    int usb = conf_get_int("dev_usb", 0);
+    ui_fill(&ui, 16, 176, W - 32, 40, usb ? UI_SEL : 0x141d40);
+    if (usb) ui_fill(&ui, 16, 176, 4, 40, UI_CYAN);
+    ui_text(&ui, 30, 188, UI_TEXT, "USB debugging");
+    ui_text(&ui, W - 66, 188, usb ? UI_CYAN : UI_MUTED, usb ? "ON" : "OFF");
+    int bnd = conf_get_int("dev_bounds", 0);
+    ui_fill(&ui, 16, 220, W - 32, 40, bnd ? UI_SEL : 0x141d40);
+    if (bnd) ui_fill(&ui, 16, 220, 4, 40, UI_CYAN);
+    ui_text(&ui, 30, 232, UI_TEXT, "Show layout bounds");
+    ui_text(&ui, W - 66, 232, bnd ? UI_CYAN : UI_MUTED, bnd ? "ON" : "OFF");
+
+    ui_fill(&ui, 16, 272, 200, 34, 0x24346e);
+    ui_text(&ui, 28, 281, UI_TEXT, "Reset permissions");
+    ui_fill(&ui, 226, 272, 200, 34, 0x24346e);
+    ui_text(&ui, 238, 281, UI_TEXT, "Clear app cache");
+    ui_fill(&ui, 16, 314, 220, 34, 0x1f6b46);
+    ui_text(&ui, 28, 323, 0xffffff, "Export system logs");
+    ui_text(&ui, 16, 360, UI_MUTED, "UIDs: smallest-free in 10000..59999; shared accounts share one UID.");
+    draw_status();
+}
+static void click_dev(int x, int y) {
+    int W = ui.w;
+    (void)W;
+    if (y >= 176 && y < 216 && x >= 16 && x < ui.w - 16) {
+        int v = conf_get_int("dev_usb", 0);
+        conf_set("dev_usb", v ? "0" : "1");
+        snprintf(status, sizeof(status), "USB debugging %s", v ? "disabled" : "enabled");
+        status_kind = 1;
+        return;
+    }
+    if (y >= 220 && y < 260 && x >= 16 && x < ui.w - 16) {
+        int v = conf_get_int("dev_bounds", 0);
+        conf_set("dev_bounds", v ? "0" : "1");
+        snprintf(status, sizeof(status), "Layout bounds %s", v ? "hidden" : "shown");
+        status_kind = 1;
+        return;
+    }
+    if (y >= 272 && y < 306) {
+        if (x >= 16 && x < 216) {
+            if (settings_daemon_cmd("perms-reset") == 0) {
+                snprintf(status, sizeof(status), "All app permission grants were reset");
+                status_kind = 1;
+            } else {
+                snprintf(status, sizeof(status), "Reset failed: aetherd not reachable");
+                status_kind = 2;
+            }
+            return;
+        }
+        if (x >= 226 && x < 426) {
+            if (settings_daemon_cmd("clear-cache") == 0) {
+                snprintf(status, sizeof(status), "AOT app cache cleared");
+                status_kind = 1;
+            } else {
+                snprintf(status, sizeof(status), "Clear cache failed: aetherd not reachable");
+                status_kind = 2;
+            }
+            return;
+        }
+    }
+    if (y >= 314 && y < 348 && x >= 16 && x < 236) {
+        dev_export_logs();
+        return;
+    }
+}
+
 static void render_about(void) {
     int W = ui.w, H = ui.h;
     draw_header("About");
     char buf[160];
-    char ver[64] = "2.6.1", kern[96] = "", host[64] = "aether";
+    char ver[64] = "2.7.0", kern[96] = "", host[64] = "aether";
     first_line_of("/etc/aether/version", ver, sizeof(ver));
     first_line_of("/proc/sys/kernel/osrelease", kern, sizeof(kern));
     first_line_of("/proc/sys/kernel/hostname", host, sizeof(host));
@@ -421,7 +672,7 @@ static void render_about(void) {
     snprintf(buf, sizeof(buf), "Aether Linux %s", ver); fit(16, y, UI_CYAN, buf, W - 32); y += 22;
     snprintf(buf, sizeof(buf), "Kernel: Linux %s", kern); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
     snprintf(buf, sizeof(buf), "Hostname: %s", host); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
-    snprintf(buf, sizeof(buf), "Desktop: Aurora Desktop 2.6.1 \"Nebula\""); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
+    snprintf(buf, sizeof(buf), "Desktop: Aurora Desktop 2.7.0 \"Orion\""); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
     snprintf(buf, sizeof(buf), "Runtime: AetherRT (.abc bytecode, avm + AOT .oat)"); fit(16, y, UI_TEXT, buf, W - 32); y += 18;
     long up = 0;
     FILE *f = fopen("/proc/uptime", "r");
@@ -446,6 +697,7 @@ static void render(void) {
     case PAGE_UPDATE:  render_update(); break;
     case PAGE_ABOUT:   render_about(); break;
     case PAGE_NETWORK: render_network(); break;
+    case PAGE_DEV:     render_dev(); break;
     }
     ui_present(&ui);
 }
@@ -622,6 +874,29 @@ static int net_conf_save(void) {
     fclose(f);
     return 0;
 }
+/* write net.conf through aetherd (root), without applying */
+static int net_write_conf_daemon(void) {
+    char cmd[700], v[80];
+    size_t off = (size_t)snprintf(cmd, sizeof(cmd), "net-saveq ");
+    for (int i = 0; i < NET_FIELDS && off + 100 < sizeof(cmd); i++) {
+        snprintf(v, sizeof(v), "%s", net_vals[i]);
+        for (char *q = v; *q; q++) if (*q == '|' || *q == '\n' || *q == '\r') *q = ' ';
+        off += (size_t)snprintf(cmd + off, sizeof(cmd) - off, "%s%s", i ? "|" : "", v);
+    }
+    if (settings_daemon_cmd(cmd) == 0) return 0;
+    return net_conf_save();
+}
+/* send the 7 network fields to aetherd (root): writes net.conf and applies it */
+static void net_save_via_daemon(int kind, const char *msg) {
+    char cmd[700], v[80];
+    size_t off = (size_t)snprintf(cmd, sizeof(cmd), "net-save ");
+    for (int i = 0; i < NET_FIELDS && off + 100 < sizeof(cmd); i++) {
+        snprintf(v, sizeof(v), "%s", net_vals[i]);
+        for (char *q = v; *q; q++) if (*q == '|' || *q == '\n' || *q == '\r') *q = ' ';
+        off += (size_t)snprintf(cmd + off, sizeof(cmd) - off, "%s%s", i ? "|" : "", v);
+    }
+    start_daemon_cmd(kind, cmd, msg);
+}
 static void render_network(void) {
     net_conf_load();
     draw_header("Network");
@@ -691,20 +966,17 @@ static void click_network(int x, int y) {
             if (strcmp(net_vals[0], "static") == 0 && !net_vals[1][0]) {
                 snprintf(status, sizeof(status), "Static mode needs an IP address"); status_kind = 2; return;
             }
-            if (net_conf_save() == 0)
-                start_cmd(3, "sh /etc/aether/net-start.sh", "Applying network configuration ...");
-            else { snprintf(status, sizeof(status), "Cannot write %s", net_conf_path()); status_kind = 2; }
+            net_save_via_daemon(3, "Applying network configuration ...");
             return;
         }
         if (x >= 28 + bw2 && x < 28 + bw2 * 2) {
             snprintf(net_vals[0], sizeof(net_vals[0]), "dhcp");
             for (int i = 1; i <= 4; i++) net_vals[i][0] = 0;
-            if (net_conf_save() == 0)
-                start_cmd(3, "sh /etc/aether/net-start.sh", "Switching to DHCP ...");
+            net_save_via_daemon(3, "Switching to DHCP ...");
             return;
         }
         if (x >= 40 + bw2 * 2 && x < 40 + bw2 * 3) {
-            if (net_conf_save() == 0) { snprintf(status, sizeof(status), "Saved %s", net_conf_path()); status_kind = 1; }
+            if (net_write_conf_daemon() == 0) { snprintf(status, sizeof(status), "Saved %s", net_conf_path()); status_kind = 1; }
             else { snprintf(status, sizeof(status), "Cannot write %s", net_conf_path()); status_kind = 2; }
             return;
         }
@@ -737,17 +1009,17 @@ static void network_key(int k) {
 static void click_update(int x, int y) {
     if (y >= 72 && y < 112) {
         if (x >= 16 && x < 236) {
-            start_cmd(1, "aet update; aet upgrade", "Checking for updates ...");
+            start_daemon_cmd(1, "repo-update", "Checking for updates ...");
             return;
         }
         if (x >= 248 && x < 468) {
-            start_cmd(2, "aet upgrade --all", "Installing updates ...");
+            start_daemon_cmd(2, "repo-upgrade", "Installing updates ...");
             return;
         }
     }
     if (y >= 120 && y < 152) {
-        if (x >= 16 && x < 206) { start_cmd(5, "aet ab status", "Reading A/B slots ..."); return; }
-        if (x >= 216 && x < 406) { start_cmd(6, "aet ab rollback", "Rolling back to the previous A/B slot ..."); return; }
+        if (x >= 16 && x < 206) { start_daemon_cmd(5, "ab-status", "Reading A/B slots ..."); return; }
+        if (x >= 216 && x < 406) { start_daemon_cmd(6, "ab-rollback", "Rolling back to the previous A/B slot ..."); return; }
     }
 }
 static void handle_click(int x, int y) {
@@ -772,6 +1044,7 @@ static void handle_click(int x, int y) {
     case PAGE_NAV:     click_nav(x, y); break;
     case PAGE_UPDATE:  click_update(x, y); break;
     case PAGE_NETWORK: click_network(x, y); break;
+    case PAGE_DEV:     click_dev(x, y); break;
     default: break;
     }
 }
