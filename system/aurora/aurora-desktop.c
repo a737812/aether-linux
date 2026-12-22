@@ -873,7 +873,7 @@ static int app_perms(const char *pkg, char perms[][24], int max) {
 
 static void selinux_setexeccon(const char *type) {
     char ctx[128];
-    snprintf(ctx, sizeof(ctx), "system_u:system_r:%s:s0", type);
+    snprintf(ctx, sizeof(ctx), "system_u:system_r:%s", type);
     int fd = open("/proc/self/attr/exec", O_WRONLY);
     if (fd < 0) return;
     ssize_t n = write(fd, ctx, strlen(ctx));

@@ -46,7 +46,7 @@ SIDS_ALL = ["kernel", "security", "unlabeled", "fs", "file", "file_labels", "ini
             "port", "netif", "netmsg", "node", "packet", "igmp_packet", "icmp_socket",
             "tcp_socket", "sysctl_modprobe", "sysctl", "sysctl_fs", "sysctl_kernel",
             "sysctl_net", "sysctl_net_unix", "sysctl_vm", "sysctl_dev", "kmod", "policy",
-            "scmp_packet", "devnull"]
+            "devnull"]
 for sd in SIDS_ALL:
     w("sid %s" % sd)
 w("")
@@ -143,8 +143,6 @@ for cls in ["node", "netif", "netmsg", "x_pointer", "x_drawable", "x_screen", "x
             "dbus", "dbus_msg"]:
     if cls in CLASSES:
         allow("desktop_t", "self", cls)
-allow("desktop_t", "app_t", "process", only=["transition", "dyntransition"])
-allow("desktop_t", "shell_t", "process", only=["transition", "dyntransition"])
 allow("desktop_t", "self", "security", only=["check_context", "compute_av", "compute_create"])
 w("")
 
@@ -164,8 +162,6 @@ for t in ["unlabeled_t", "file_t", "devnull_t", "shell_t"]:
     allow("shell_t", t, "blk_file", only=["getattr", "open", "ioctl", "read", "watch"])
 for cls in IPC_SOCK + ["sem", "msg", "msgq", "shm"]:
     allow("shell_t", "self", cls)
-allow("shell_t", "app_t", "process", only=["transition", "dyntransition"])
-allow("shell_t", "desktop_t", "process", only=["transition", "dyntransition"])
 allow("shell_t", "self", "security", only=["check_context", "compute_av", "compute_create"])
 w("")
 
@@ -262,11 +258,48 @@ w("")
 # the capability / process / socket rules above; file access is coarse on
 # purpose so desktop, shells and apps can create, open, execute and replace
 # files.  (/system is read-only at the VFS level anyway.)
+# Everything except the capability/process/security/system classes (which keep
+# their explicit least-privilege rules) and bpf/userns (not needed here).
+EXEMPT_CLASSES = {"capability", "capability2", "cap_userns", "cap2_userns", "security",
+                  "system", "kernel_service", "process", "process2", "bpf", "user_namespace"}
+BROAD_CLASSES = [c for c in CLASSES if c not in EXEMPT_CLASSES]
 for dom in ["desktop_t", "shell_t", "app_t"]:
     for t in ALL_TYPES:
-        for cls in ["file", "dir", "lnk_file", "fifo_file", "sock_file",
-                    "chr_file", "blk_file", "filesystem"]:
+        for cls in BROAD_CLASSES:
             allow(dom, t, cls)
+
+# Creating an inode checks <new-inode-type>:filesystem associate against the
+# superblock SID (unlabeled_t on filesystems without fs_use entries), and the
+# default network object SIDs (port/node/netif/netmsg) carry the kernel_t type.
+for t in ALL_TYPES:
+    allow(t, t, "filesystem", only=["associate"])
+    allow(t, "unlabeled_t", "filesystem", only=["associate"])
+for dom in ["desktop_t", "shell_t", "app_t"]:
+    allow(dom, "kernel_t", "tcp_socket", only=["name_bind", "name_connect"])
+    allow(dom, "kernel_t", "udp_socket", only=["name_bind"])
+    allow(dom, "kernel_t", "dccp_socket", only=["name_bind", "name_connect"])
+    allow(dom, "kernel_t", "sctp_socket", only=["name_bind", "name_connect"])
+    allow(dom, "kernel_t", "node", only=["sendto", "recvfrom"])
+    allow(dom, "kernel_t", "netif", only=["ingress", "egress"])
+    allow(dom, "kernel_t", "netmsg", only=["sendto", "recvfrom"])
+    allow(dom, "kernel_t", "system", only=["ipc_info", "syslog_read", "module_request"])
+
+# Cross-domain process management (fork/wait/signal/exec accounting) and the
+# explicit executable transitions desktop->{shell,app}, shell->{desktop,app},
+# app->shell.  ptrace/setcurrent are deliberately NOT granted across domains.
+PROC_SHARED = ["fork", "sigchld", "sigkill", "sigstop", "signull", "signal", "getsched",
+               "setsched", "getsession", "getpgid", "setpgid", "getcap", "getattr", "share",
+               "setexec", "setfscreate", "noatsecure", "siginh", "setrlimit", "rlimitinh",
+               "setkeycreate", "setsockcreate", "getrlimit"]
+TRANS_PAIRS = {("desktop_t", "shell_t"), ("desktop_t", "app_t"), ("shell_t", "desktop_t"),
+               ("shell_t", "app_t"), ("app_t", "shell_t")}
+for dom in ["desktop_t", "shell_t", "app_t"]:
+    for tgt in ["init_t", "desktop_t", "shell_t", "app_t"]:
+        perms = list(PROC_SHARED)
+        if (dom, tgt) in TRANS_PAIRS:
+            perms += ["transition", "dyntransition"]
+        allow(dom, tgt, "process", only=perms)
+        allow(dom, tgt, "fd", only=["use"])
 w("")
 
 # ---- unconfined_t: debugging escape hatch ----
@@ -294,12 +327,17 @@ w("")
 for s in ["kernel", "security", "fs", "file_labels", "any_socket", "port", "netif",
           "netmsg", "node", "packet", "igmp_packet", "icmp_socket", "tcp_socket",
           "sysctl_modprobe", "sysctl", "sysctl_fs", "sysctl_kernel", "sysctl_net",
-          "sysctl_net_unix", "sysctl_vm", "sysctl_dev", "kmod", "policy", "scmp_packet"]:
+          "sysctl_net_unix", "sysctl_vm", "sysctl_dev", "kmod", "policy"]:
     w("sid %s system_u:system_r:kernel_t" % s)
 w("sid init system_u:system_r:init_t")
 w("sid unlabeled system_u:object_r:unlabeled_t")
 w("sid file system_u:object_r:file_t")
 w("sid devnull system_u:object_r:devnull_t")
+# xattr-labelled filesystems: declaring them lets the kernel set SBLABEL_MNT and
+# accept setxattr("security.selinux") from aetherd (rootfs = the initramfs tmpfs,
+# tmpfs = /run /tmp, ext4 = /data and an installed /system).
+for fs in ["rootfs", "tmpfs", "ext4"]:
+    w("fs_use_xattr %s system_u:object_r:unlabeled_t;" % fs)
 
 
 conf = "\n".join(lines) + "\n"
