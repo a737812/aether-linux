@@ -2,7 +2,7 @@
 
 > 目标：**只补缺点，只学他们好的地方，不学坏的。**
 > 不学 Android 的预装广告 / 行为遥测 / 封闭组件；不学传统发行版的分裂包体系、臃肿依赖、默认不友好的桌面。
-> 当前版本 **2.7.0 "Orion"**（详见 `docs/ROADMAP.md`）。
+> 当前版本 **2.8.0 "Vega"**（详见 `docs/ROADMAP.md`）。
 
 ## 已补齐的长处（Aether 已具备）
 
@@ -18,7 +18,7 @@
 | 显示后端 | SurfaceFlinger / DRM | DRM/KMS | ✓ **2.0.0** DRM/KMS（dumb buffer），fbdev 回退；**2.3.0** VNC/RFB 3.8 远程显示 |
 | 手机适配 | 原生 | Phosh / Plasma Mobile | ✓ Phone edition：竖屏、三键 + 全面屏手势、OSK、锁屏 |
 | 应用沙箱 + 权限 | ✓ 每应用 UID | Flatpak / 可选 | ✓ 每应用 UID（10000+）+ 首次启动权限弹窗 + `permissions.db` |
-| SELinux LSM | ✓ | ✓ | ✓ **2.5.0/2.6.0** 6 域策略（kernel_t/init_t/desktop_t/shell_t/app_t/unconfined_t）+ aetherd/desktop 自动切域 + `file_contexts` + 启动时 `security.selinux` xattr 文件打标（默认 permissive，`selinux=enforcing` 强制，`selinux=0` 关闭） |
+| SELinux LSM | ✓ | ✓ | ✓ **2.8.0** 6 域策略（kernel_t/init_t/desktop_t/shell_t/app_t/unconfined_t）+ aetherd/desktop 自动切域 + 沙箱应用 `app_t` 切域 + `file_contexts` 递归打标 + **默认 enforcing**（`selinux=permissive` 放宽，`selinux=0` 关闭）；控制套接字按 `SO_PEERCRED` + 登录会话 uid 鉴权；aetherd seccomp-BPF + 能力 bounding set 收窄 |
 | Bootloader 锁 | ✓ | Secure Boot | ✓ 默认 LOCKED，官方解锁保数据，篡改擦数据 |
 | Root 管理 | 不开放 | sudo | ✓ Root Manager：按应用授权 root、模块系统、软重启/重启/关机 |
 | 应用商店 | ✓ | 各自图形商店 | ✓ Aether Store（Official / Community + 恶意软件提示 + 一键卸载） |
@@ -45,19 +45,25 @@
 | 应用详情与长按卸载（2.7.0） | App info：版本/大小/UID/账户/数据目录 + Clear data + Grant/Revoke + Uninstall；长按菜单卸载修复（走 aetherd） | 2.7.0 |
 | 开发者选项（2.7.0） | 设置新增 Developer options：SELinux/UID 池/已装包/A-B/根分区、USB 调试与布局边界开关、重置权限、清缓存、导出日志 | 2.7.0 |
 
+| 控制面会话鉴权（2.8.0） | 套接字 0666 本地 IPC + `SO_PEERCRED`：仅 root 或 `/run/aether-login.uid` 记录的当前登录会话 uid 可执行特权命令；登录界面出现即清除会话 | 2.8.0 |
+| aetherd 沙箱强化（2.8.0） | seccomp-BPF 拒绝 30 个危险 syscall（继承到所有子进程）+ capability bounding set 丢弃 10 个高危能力；`aetherd --harden-test` | 2.8.0 |
+| SELinux enforcing（2.8.0） | 默认 enforcing；`file_contexts` glob 递归打标 `/system`；外部 /system rw→打标→ro；app_t 切域；桌面/壳 → init_t IPC 规则；QEMU 冒烟断言无 AVC 拒绝 | 2.8.0 |
+| 浏览器 JS/DOM/事件（2.8.0） | class/继承/箭头/函数值/try-catch/switch/do-while/for-of/模板字符串/JSON、动态 DOM（createElement/appendChild/querySelectorAll）、addEventListener/onclick + click 分派、setTimeout/setInterval | 2.8.0 |
+| 图片 / CSS（2.8.0） | GIF87a/89a（LZW、透明、隔行）；CSS `@media (max-width/min-width)` | 2.8.0 |
+
 ## 仍未覆盖的缺口（如实列出）
 
 | 缺口 | Android / 发行版做法 | Aether 现状 | 说明 |
 |---|---|---|---|
-| SELinux 文件级标签 | file_contexts + setfiles，按路径分型 | **2.6.0** 生成 `rootfs/etc/selinux/file_contexts`，aetherd `selinux_label_files()` 启动时给关键文件写 `security.selinux` xattr（permissive/enforcing 均可）；未递归打标子目录、未在 enforcing 的 qemu 实测 | `setfiles` 批量打标 / 构建期打标留后续；注意 `/system` 只读挂载时运行时打标会失败，需构建期打标 |
-| 浏览器 JS 完整性 | 完整 ECMAScript + DOM | JS 子集已含对象/数组/成员方法/for..in/`new`+`this`/Math/字符串与数组方法；DOM 仅 `getElementById` + `textContent`/`innerHTML`（即时重绘） | 无 class/prototype/闭包/正则/Promise；无 createElement/appendChild/addEventListener/事件循环，后续迭代 |
-| CSS 布局完整性 | Flex/Grid/定位/媒体查询 | **2.6.0** 支持 `.class` 选择器；`display:flex`（row）/`display:grid` + `grid-template-columns` 以**等宽文本列并排**近似；`flex-direction:column` 保持纵向流 | 无像素级几何、`flex-wrap`/`justify-content`/`align-items`/媒体查询/`position`，后续迭代 |
-| 图片格式 | WebP/GIF/AVIF/JPEG | **2.6.0** 增加 **JPEG baseline**（SOF0，8-bit，灰度/YCbCr，4:4:4/4:2:2/4:2:0，DQT/DHT/DRI restart，16-bit DQT）；连同 BMP/PPM/PNG | 不支持 progressive JPEG / CMYK / 12-bit；无 WebP/GIF/AVIF |
+| SELinux 文件级标签 | file_contexts + setfiles，按路径分型 | **2.8.0** `file_contexts` 的 glob 规则由 aetherd `selinux_label_tree()` 递归应用到整个 `/system`（外部 `/system` 先 rw 打标再 remount ro），外部 rw 挂载下运行时打标成功；默认 enforcing 并接入 QEMU 冒烟测试（断言无 `avc: denied`） | 只读介质（ISO 里只读 /system 分区）无法写 xattr 时仍保持 unlabeled_t（靠域+能力规则隔离） |
+| 浏览器 JS 完整性 | 完整 ECMAScript + DOM | **2.8.0** class/extends/super/static、箭头与函数表达式、一等函数值、try/catch/finally/throw、switch、do..while、for..of、模板字符串、JSON、Object/Array/String/Number/Math 方法；持久上下文 + createElement/appendChild/removeChild/querySelectorAll + addEventListener/onclick + click 事件分派 + setTimeout/setInterval | 无正则表达式 / Promise / async / 闭包 / 原型链修改 / module |
+| CSS 布局完整性 | Flex/Grid/定位/媒体查询 | **2.8.0** `.class` 选择器、`display:flex/grid` 等宽文本列近似、`@media (max-width/min-width)` 按窗口宽度求值 | 文本结构布局：无像素级几何、`flex-wrap`/`justify-content`/`align-items`/`position`/`display:none` |
+| 图片格式 | WebP/GIF/AVIF/JPEG | **2.8.0** 增加 **GIF87a/89a**（LZW、全局/局部调色板、透明、隔行，首帧）；连同 BMP/PPM/PNG/JPEG baseline | 不支持 progressive JPEG / CMYK / 12-bit；无 WebP/AVIF/动画 GIF |
 | float/double 精确 IEEE 语义 | 硬件 FPU | Java 转译用 1e-6 定点 | 后续迭代（可接 AetherRT 浮点类型） |
 | 安装器引导器 | grub/systemd-boot | 有 extlinux/grub 时自动安装，否则仅拷贝内核到 /boot | 取决于 live 环境工具 |
 | 硬件 Wi-Fi 驱动 | 厂商/内核驱动 | **2.6.0** 内核配置已启用 cfg80211/mac80211 + 常见 USB/PCI 驱动（rtl8xxxu/rtw88/mt7601u/ath9k_htc，arm64 另含 brcmfmac + USB 控制器）；用户态 wpa_supplicant/iw | 固件文件（/lib/firmware）与手机 SoC 内嵌 Wi-Fi 驱动取决于内核配置与目标机型 |
 | Android APK 内运行真实 `.axp/.asp` | — | 改由小小容器 Aether 版 / Termux proot 真实运行 | **明确不做** |
-| 安全审计遗留（2.7.0 后如实保留） | polkit / 内核强制 / 统一权限服务 | S1–S6、H1–H4、M3/M7/M8/M9 已修；2.7.0 起沙箱应用统一由 aetherd `app-launch` 以应用 UID 启动、桌面 root 操作全部经 aetherd；仍存在：SELinux 默认 permissive（6 域策略未在 enforcing 下实测）、Bootloader 锁校验在用户态（FNV 校验和）、登录桌面用户本身为普通用户 2000（`aether.nologin=1` 时为 root）且 2000–9999 桌面用户均可请求 aetherd 特权作业（单机单用户信任模型）、aetherd 未启用 seccomp/能力收窄、`/system` 只读时运行时打标失败（需构建期 setfiles） | 后续迭代 |
+| 安全审计遗留（2.8.0 后如实保留） | polkit / 内核强制 / 统一权限服务 | S1–S6、H1–H4、M3/M7/M8/M9 + 2.8.0（控制套接字本地 IPC + 会话级 `SO_PEERCRED` 管理员、aetherd seccomp-BPF + 能力收窄、SELinux 默认 enforcing + 递归打标、沙箱应用 app_t 切域、Bootloader 状态 SHA-256）；仍存在：SELinux 策略为按域粗粒度白名单（非细粒度类型强制）、Bootloader 锁校验在用户态 + 文件系统内 SHA-256（无硬件安全启动/TPM）、单机单会话信任模型（登录会话用户可管理本机）、只读介质上的 /system 无法运行时打标 | 后续迭代 |
 
 ## 明确不学的
 

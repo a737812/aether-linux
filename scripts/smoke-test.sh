@@ -6,7 +6,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${OUT:-$ROOT/out}"
-ISO="${1:-$OUT/aether-linux-2.7.0-x86_64.iso}"
+ISO="${1:-$OUT/aether-linux-2.8.0-x86_64.iso}"
 SHOTDIR="$OUT/screens"
 mkdir -p "$SHOTDIR"
 LOG1="$OUT/serial.log"
@@ -83,6 +83,16 @@ grep -q "/system is read-only" "$LOG1" || {
   echo "SMOKE TEST FAILED: /system was not remounted read-only"; tail -n 30 "$LOG1"; exit 1; }
 grep -q "service syslog started" "$LOG1" || {
   echo "SMOKE TEST FAILED: syslog service was not started"; tail -n 30 "$LOG1"; exit 1; }
+# 2.8.0: SELinux is enforcing by default and aetherd inherits a seccomp-BPF filter
+grep -q "selinux: policy loaded .*mode=enforcing" "$LOG1" || {
+  echo "SMOKE TEST FAILED: SELinux not enforcing on default boot"; grep -E "selinux:" "$LOG1" | tail -n 10; exit 1; }
+grep -q "selinux: labelled" "$LOG1" || {
+  echo "SMOKE TEST FAILED: SELinux file labelling did not run"; exit 1; }
+grep -q "harden: seccomp-BPF active" "$LOG1" || {
+  echo "SMOKE TEST FAILED: aetherd seccomp filter not active"; tail -n 30 "$LOG1"; exit 1; }
+grep -qE "audit.*avc: *denied|avc: denied" "$LOG1" && {
+  echo "SMOKE TEST FAILED: SELinux denials in enforcing mode"; grep -E "avc: *denied" "$LOG1" | head -n 15; exit 1; }
+echo "[smoke] pass 1: SELinux enforcing + seccomp-BPF active, no AVC denials"
 echo "[smoke] pass 1: persistent storage formatted + DHCP configured + /system ro + syslog running"
 
 # --- screenshot ---

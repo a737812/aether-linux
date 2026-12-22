@@ -1,6 +1,18 @@
 # Aether Linux 路线图与发布记录
 
-> 当前版本：**2.7.0 "Orion"**。本文件按时间顺序记录每个版本**已完成**的内容与明确**不做 / 跳过**的事项。
+> 当前版本：**2.8.0 "Vega"**。本文件按时间顺序记录每个版本**已完成**的内容与明确**不做 / 跳过**的事项。
+
+## 2.8.0 "Vega" — 安全强化第二轮（enforcing · seccomp · 会话级管理员）· 浏览器 JS/DOM/事件 · GIF
+
+- [x] **控制套接字修复 + 会话级管理员**：2.7.0 的 `/run/aetherd.sock` 为 0600 root-only，真实登录后桌面以 uid 2000 运行根本连不上（2.7.0 的桌面→aetherd 特权路径在登录模式下全部静默失败，只有 `aether.nologin=1` 的 root 桌面能用）。2.8.0：套接字改本地 IPC 0666，**完全靠 `SO_PEERCRED` 鉴权**——特权命令只接受 **uid 0 或当前控制台登录会话 uid**（`aurora-login` 在 setuid 前把所选 uid 写入 root 所属的 `/run/aether-login.uid` 0644；登录界面出现/取消时清除）；2000–9999 不再整段信任；沙箱应用（10000+）仍只能读取 status/ping/list/bl-status
+- [x] **aetherd seccomp-BPF + 能力收窄**：主循环前安装 seccomp 过滤器（x86_64 与 aarch64 各自 syscall 号，非本机 ABI 直接 EPERM），拒绝 30 个危险/不需要的 syscall（ptrace、process_vm_*、kexec_*、init/finit/delete_module、syslog、acct、settimeofday/clock_settime/clock_adjtime/adjtimex、swapon/swapoff、sethostname/setdomainname、uselib、userfaultfd、bpf、perf_event_open、keyctl/add_key/request_key、open_by_handle_at、io_uring_*），由 aetherd 的所有子进程（桌面/壳/应用/服务）继承；同时从 capability bounding set 丢弃 `CAP_SYS_MODULE/SYS_PTRACE/SYS_RAWIO/SYS_TIME/SYSLOG/SYS_PACCT/AUDIT_CONTROL/MAC_ADMIN/PERFMON/BPF`。内核对 x86/arm64 显式开启 `CONFIG_SECCOMP/CONFIG_SECCOMP_FILTER/CONFIG_AUDIT`；`aetherd --harden-test` 可自检（实测 30 条被拒、ptrace 返回 EPERM）
+- [x] **SELinux 默认 enforcing + 递归打标**：策略加载成功后**默认进入 enforcing**（`selinux=permissive` 放宽、`selinux=0` 关闭）；新增 `selinux_label_tree()`——读取 `file_contexts` 的 glob 规则（`.*`、`[^/]*`、`(/.*)?`）递归遍历整个 `/system` 并写 `security.selinux`（最多 8000 项）；外部 `/system` 分区改为「先 rw 挂载 → 递归打标 → 再 remount ro」；沙箱应用经 `selinux_setexeccon("app_t")` 真正进入 `app_t` 域（2.7.0 之前 app-launch 只是 setuid，未切域）；策略补齐 `desktop_t/shell_t → init_t` 控制套接字 IPC、`app_t/shell_t ↔ desktop_t` AGP 套接字、同域 `entrypoint`、`init_t` 的 `CAP_SYS_ADMIN/CAP_SYS_BOOT/CAP_MAC_ADMIN`（挂载与打标）；`smoke-test.sh` 断言默认启动为 `mode=enforcing`、无 `avc: denied`
+- [x] **Bootloader 状态防篡改升级**：`/etc/aether/bootloader.conf` 的 32-bit FNV 校验和 → **SHA-256**（`aether-bl-v2|<state>`）；旧的 v1 文件若 FNV 验证通过则原地迁移为 v2，否则仍按篡改处理（擦除用户数据）；Bootloader 应用经修复后的套接字对登录会话用户可用
+- [x] **浏览器 JS 引擎扩展**：`class` / `extends` / `super`（`super()` 与 `super.method()`）/ `static` 方法、函数表达式与箭头函数（表达式体/块体）、一等函数值（变量/参数/返回值/数组回调可传递）、`try/catch/finally` + `throw` + `Error`、`switch/case/default`（含贯穿）、`do..while`、`for..of`（数组/字符串/对象值）、模板字符串（`${}` 含嵌套表达式）、`JSON.stringify/parse`、`Object.keys/values/entries`、`Array.isArray/from`、数组 `map/filter/forEach/reduce/find/findIndex/some/every/sort(比较器)/concat/splice/fill/includes`、字符串 `includes/startsWith/endsWith/replace/replaceAll/charCodeAt/repeat/padStart/padEnd/trimStart/trimEnd`、数字 `toFixed/toString`、`Math` 补齐 trunc/sign/log/exp/三角/atan2/cbrt/hypot
+- [x] **浏览器 DOM / 事件 / 定时器**：持久 JS 上下文（`js_ctx_new/run/free`，多次脚本、事件、定时器共享同一全局环境与 token 表）；`document.createElement/createTextNode/appendChild/removeChild/querySelectorAll`；元素的 `addEventListener('click', fn)` / `onclick` / `textContent/innerHTML/value/className/id` / `remove()`；页面按行命中分派 click 事件（`event.type` / `event.target`）；`setTimeout/setInterval/clearTimeout/clearInterval` 由主循环 `pump_js_timers()` 驱动；`<script>` 原始文本解析修复（脚本里的 `k<4` 不再被误当标签）
+- [x] **浏览器 CSS / 图片**：`@media` 查询（`max-width` / `min-width` 按窗口宽度求值，支持嵌套规则与递归）；新增 **GIF87a/89a** 解码器（LZW、全局/局部调色板、透明索引、隔行扫描，首帧，`aimg_decode` 自动识别）连同 BMP/PPM/PNG/JPEG
+- [x] **测试**：新增 `tools/test_v28.sh`（静态断言 + `aetherd --harden-test` + `browser_v28_test.c`（class/箭头/switch/do-while/try/模板/JSON/querySelectorAll/动态 DOM/点击事件/定时器）+ `browser_v26_test.c` 回归 + GIF 三样本逐像素 sha256 + checkpolicy 编译）并接入 build.yml / arm64.yml
+- **如实保留的限制**：SELinux enforcing 在 CI 的 QEMU 冒烟测试中验证，但策略仍是「按域粗粒度白名单」而非细粒度类型强制；Bootloader 锁状态校验仍是用户态 + 文件系统内 SHA-256（无硬件安全启动/TPM）；Wi-Fi 固件与手机 SoC 专用驱动取决于目标机型；浏览器仍为文本结构布局（无像素级 CSS 几何 / `position` / `flex-wrap` / WebP / 渐进式 JPEG / 正则表达式 / Promise / 闭包）；Java 转译的浮点仍为 1e-6 定点
 
 ## 2.7.0 "Orion" — 共享账户 · 50k UID 池 · aetherd 特权作业 · 应用详情 / 卸载 · 开发者选项
 

@@ -34,8 +34,8 @@ static void run_ctl(const char *cmd) {
     confirm = 0;
     read_state();
     snprintf(msg, sizeof(msg), "%s", unlocked ? "Bootloader is now UNLOCKED (data preserved)" : "Bootloader is now LOCKED");
-    /* aetherd only accepts unlock-bootloader from uid 0 (security audit S1):
-     * when running as the desktop user the command is refused, tell the user. */
+    /* Since 2.8.0 aetherd authorises the logged-in session user (SO_PEERCRED +
+     * /run/aether-login.uid); the refusal path only triggers outside a session. */
     {
         FILE *of = fopen("/tmp/aurora-bl.out", "r");
         if (of) {

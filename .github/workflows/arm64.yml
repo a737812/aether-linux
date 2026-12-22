@@ -29,7 +29,7 @@ env:
   KVER: 6.6.140
   BBVER: 1.36.1
   ZLIBVER: 1.3.1
-  AETHER_VERSION: 2.7.0
+  AETHER_VERSION: 2.8.0
 
 jobs:
   build:
@@ -53,6 +53,7 @@ jobs:
           bash tools/test_new_features.sh
           bash tools/test_security.sh
           bash tools/test_v27.sh
+          bash tools/test_v28.sh
 
       - name: Install cross toolchain and build dependencies
         run: |
@@ -164,7 +165,7 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --title "Aether Linux ${TAG}" \
-              --notes "Aether Linux 2.7.0 \"Orion\" — arm64 (aarch64) build: Linux 6.6.140 Image + initrd.cpio.gz, static busybox, aetherd/aet/avm/abcc/Aurora Desktop cross built for arm64 (incl. native ARM64 machine-code JIT), arm64 proot rootfs, QEMU serial boot log. 2.7.0: shared app accounts (prefix + signing key), 50000-UID pool with exhaustion handling, aetherd root jobs (uninstall/install/app-launch/sysinstall/net-save/...), App info page + working uninstall, Developer options page, root-free desktop flows via aetherd." || true
+              --notes "Aether Linux 2.8.0 \"Vega\" — arm64 (aarch64) build: Linux 6.6.140 Image + initrd.cpio.gz, static busybox, aetherd/aet/avm/abcc/Aurora Desktop cross built for arm64 (incl. native ARM64 machine-code JIT), arm64 proot rootfs, QEMU serial boot log. 2.8.0: SELinux enforcing by default with recursive labelling, seccomp-BPF + capability hardening, SO_PEERCRED session-scoped aetherd admin, SHA-256 bootloader state, browser JS classes/events/timers/JSON, GIF decoding, CSS @media. Includes 2.7.0 (shared accounts, 50k UID pool, aetherd root jobs, App info, Developer options)." || true
           fi
           shopt -s nullglob
           files=(out/arm64/Image out/arm64/Image.gz out/arm64/initrd.cpio.gz \

@@ -95,8 +95,8 @@ aether:2000:Aether
 hacker:2001:Hacker
 guest:2002:Guest
 DEOF
-# (repo.key / legacy HMAC signing was removed in 2.7.0 — repositories are RSA-signed only)
-echo "Aether Linux 2.7.0" > "$ROOTFS/system/VERSION"
+# (repo.key / legacy HMAC signing was removed in 2.6.1 — repositories are RSA-signed only)
+echo "Aether Linux 2.8.0" > "$ROOTFS/system/VERSION"
 ( cd "$ROOTFS/system/bin" && sha256sum * > "$ROOTFS/system/manifest.sha256" )
 ln -sf /sbin/aetherd "$ROOTFS/sbin/init"
 

@@ -57,6 +57,7 @@ jobs:
           bash tools/test_new_features.sh
           bash tools/test_security.sh
           bash tools/test_v27.sh
+          bash tools/test_v28.sh
 
       - name: Build example packages (.asp / .axp)
         run: bash scripts/build-packages.sh
@@ -91,14 +92,14 @@ jobs:
         run: bash scripts/ui-test.sh
 
       - name: QEMU smoke test (boot to Aurora Desktop + phone mode)
-        run: bash scripts/smoke-test.sh out/aether-linux-2.7.0-x86_64.iso
+        run: bash scripts/smoke-test.sh out/aether-linux-2.8.0-x86_64.iso
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: aether-linux-2.7.0-x86_64
+          name: aether-linux-2.8.0-x86_64
           path: |
-            out/aether-linux-2.7.0-x86_64.iso
+            out/aether-linux-2.8.0-x86_64.iso
             out/aether-proot-x86_64.tar.xz
             out/aether-proot-x86_64.tar.zst
             out/initrd.cpio.gz
@@ -124,11 +125,11 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --title "Aether Linux ${TAG}" \
-              --notes "Aether Linux 2.7.0 \"Orion\" — shared app accounts (aether.appinfo shared_user: apps with the same package prefix and the same signing key share one UID, HOME and permission set), 50000-UID pool (10000..59999, smallest-free allocation with recycle on remove, exhaustion refuses install/launch instead of falling back to uid 0), aetherd privileged jobs run as root (uninstall/install/pkg-install/repo-update/repo-upgrade/ab-status/ab-rollback/clear-data/uid-alloc/app-launch/sysinstall/mod-enable/mod-disable/mod-install-sample/net-save/net-apply/perms-reset/clear-cache), long-press App info (version/size/UID/account/data dir, Clear data, Grant/Revoke, Uninstall) and working long-press uninstall, Settings -> Developer options (SELinux, UID pool usage, installed packages, A/B slots, root fs, USB debugging + layout bounds toggles, reset permissions, clear cache, export logs), installer/store/settings/sysinstall/root-manager use aetherd for root operations, /var/log/aether.log persists logs. Includes 2.6.x: SELinux file_contexts, browser JS objects/DOM/flex/grid/JPEG, security audit fixes (SO_PEERCRED socket, RSA-only signatures, fp-bound permissions, kernel 6.6.140), ARM64 JIT."
+              --notes "Aether Linux 2.8.0 \"Vega\" — security hardening round 2 + browser engine expansion. aetherd: control socket is now local IPC (0666) authenticated purely by SO_PEERCRED — admin commands accept only root or the active console login uid recorded in /run/aether-login.uid by aurora-login (fixes the 2.7.0 bug where a logged-in desktop user could not connect to the 0600 root-only socket; 2000-9999 are no longer blanket-trusted); seccomp-BPF denylist (30 syscalls: module loading, ptrace, kexec, clock changes, swap, hostname, bpf/perf, keyctl, io_uring, ...) installed before the main loop and inherited by every child, plus capability bounding-set drop (SYS_MODULE/SYS_PTRACE/SYS_RAWIO/SYS_TIME/SYSLOG/...); SELinux now ENFORCING BY DEFAULT (selinux=permissive / selinux=0 to relax), recursive file_contexts labelling of the whole /system tree (initramfs and external /system mounted rw -> labelled -> ro), app_t transition for sandboxed apps, policy rules for desktop/shell -> aetherd IPC, CAP_SYS_ADMIN/SYS_BOOT/MAC_ADMIN for init_t; bootloader state verified with SHA-256 (v1 FNV files migrate in place); kernel configs add CONFIG_SECCOMP/SECCOMP_FILTER/AUDIT. Browser: JS engine gains class/extends/super/static, arrow & function expressions, try/catch/finally/throw, switch, do..while, for..of, template literals, JSON.*, Object.*, map/filter/reduce/sort/splice/concat/forEach/find/some/every, String/Number/Math additions; persistent JS context, document.createElement/appendChild/removeChild/querySelectorAll, addEventListener/onclick with click dispatch, setTimeout/setInterval timers; CSS @media (min-width/max-width); GIF87a/89a decoder (LZW, GCT/LCT, transparency, interlacing) in addition to BMP/PPM/PNG/JPEG. Includes 2.7.0 (shared accounts, 50k UID pool + exhaustion handling, aetherd root jobs, App info/uninstall, Developer options) and 2.6.x (SELinux file_contexts, JS objects/DOM/flex/grid/JPEG, audit fixes, kernel 6.6.140, ARM64 JIT)."
           fi
           # other workflows (android / arm64) may have created the release first — always upload
           gh release upload "$TAG" --clobber \
-            out/aether-linux-2.7.0-x86_64.iso \
+            out/aether-linux-2.8.0-x86_64.iso \
             out/aether-proot-x86_64.tar.xz \
             out/aether-proot-x86_64.tar.zst \
             out/screens/desktop.png \

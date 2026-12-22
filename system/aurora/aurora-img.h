@@ -1,5 +1,6 @@
 /* aurora-img.h — self-contained inline image decoder for Aether Browser.
- * Decodes BMP (24/32-bit), PPM (P6), PNG (8-bit gray/RGB/RGBA, non-interlaced)
+ * Decodes BMP (24/32-bit), PPM (P6), PNG (8-bit gray/RGB/RGBA, non-interlaced),
+ * GIF (87a/89a first frame: LZW, GCT/LCT, transparency, interlacing)
  * and baseline JPEG (SOF0, 8-bit; gray and YCbCr 4:4:4/4:2:2/4:2:0)
  * into a flat RGB buffer without external libraries (includes a tiny inflate).
  * JPEG support lives in aurora-jpeg.h (included below, after AImg). */
@@ -276,11 +277,185 @@ static int decode_png(const unsigned char *d, size_t n, AImg *out) {
     return 1;
 }
 
+/* ---------------- GIF87a/89a (first frame: in-3..12-bit LZW, GCT/LCT, transparency,
+ * interlacing) ---------------- */
+static int gif_lzw(const unsigned char *in, size_t inlen, int min_code,
+                   unsigned char *out, size_t outcap, size_t *outlen) {
+    if (min_code < 2 || min_code > 12) return 0;
+    int clear = 1 << min_code, eoi = clear + 1;
+    int code_size = min_code + 1, next = eoi + 1;
+    static int prefix[4096];
+    static unsigned char suffix[4096];
+    static unsigned char stack[4096];
+    for (int i = 0; i < clear && i < 4096; i++) { prefix[i] = -1; suffix[i] = (unsigned char)i; }
+    int prev = -1;
+    unsigned char fc = 0;
+    size_t o = 0, bitpos = 0;
+    while (o < outcap) {
+        int code = 0;
+        for (int b = 0; b < code_size; b++) {
+            if ((bitpos >> 3) >= inlen) { *outlen = o; return 1; }
+            code |= ((in[bitpos >> 3] >> (bitpos & 7)) & 1) << b;
+            bitpos++;
+        }
+        if (code == clear) { code_size = min_code + 1; next = eoi + 1; prev = -1; continue; }
+        if (code == eoi) break;
+        int in_code = code;
+        int sp = 0;
+        if (code >= next) {
+            if (prev < 0) break;
+            stack[sp++] = fc;
+            code = prev;
+        }
+        while (code >= 0 && sp < 4096) {
+            stack[sp++] = suffix[code];
+            code = prefix[code];
+        }
+        if (sp == 0) break;
+        fc = stack[sp - 1];
+        while (sp > 0) {
+            unsigned char ch = stack[--sp];
+            if (o < outcap) out[o++] = ch;
+        }
+        if (prev >= 0 && next < 4096) {
+            prefix[next] = prev;
+            suffix[next] = fc;
+            next++;
+            if (next == (1 << code_size) && code_size < 12) code_size++;
+        }
+        prev = in_code;
+    }
+    *outlen = o;
+    return 1;
+}
+static int decode_gif(const unsigned char *d, size_t n, AImg *out) {
+    if (n < 13 || memcmp(d, "GIF8", 4) != 0) return 0;
+    int sw = d[6] | (d[7] << 8), sh = d[8] | (d[9] << 8);
+    if (sw <= 0 || sh <= 0 || sw > 4096 || sh > 4096) return 0;
+    int packed = d[10];
+    int gct = (packed & 0x80) ? (1 << ((packed & 7) + 1)) : 0;
+    size_t pos = 13;
+    const unsigned char *pal = NULL;
+    int npal = 0;
+    if (gct) {
+        if (pos + (size_t)gct * 3 > n) return 0;
+        pal = d + pos; npal = gct; pos += (size_t)gct * 3;
+    }
+    unsigned char *rgb = (unsigned char *)malloc((size_t)sw * (size_t)sh * 3);
+    if (!rgb) return 0;
+    memset(rgb, 0, (size_t)sw * (size_t)sh * 3);
+    if (pal && npal > 0) {
+        int bi = d[11];
+        if (bi >= npal) bi = 0;
+        for (int i = 0; i < sw * sh; i++) {
+            rgb[i * 3] = pal[bi * 3]; rgb[i * 3 + 1] = pal[bi * 3 + 1]; rgb[i * 3 + 2] = pal[bi * 3 + 2];
+        }
+    }
+    int transparent = -1;
+    int ok = 0;
+    while (pos < n) {
+        unsigned char b = d[pos++];
+        if (b == 0x3B) break;
+        if (b == 0x21) {
+            if (pos >= n) break;
+            unsigned char label = d[pos++];
+            if (label == 0xF9 && pos + 5 < n) {
+                int sz = d[pos];
+                if (sz >= 4) {
+                    unsigned char flags = d[pos + 1];
+                    transparent = (flags & 1) ? d[pos + 4] : -1;
+                }
+            }
+            while (pos < n) {
+                int l = d[pos++];
+                if (l == 0) break;
+                pos += (size_t)l;
+                if (pos > n) break;
+            }
+            continue;
+        }
+        if (b != 0x2C) break;
+        if (pos + 9 > n) break;
+        int ix = d[pos] | (d[pos + 1] << 8), iy = d[pos + 2] | (d[pos + 3] << 8);
+        int iw = d[pos + 4] | (d[pos + 5] << 8), ih = d[pos + 6] | (d[pos + 7] << 8);
+        int ipacked = d[pos + 8];
+        pos += 9;
+        const unsigned char *cpal = pal;
+        int cnp = npal;
+        if (ipacked & 0x80) {
+            int lct = 1 << ((ipacked & 7) + 1);
+            if (pos + (size_t)lct * 3 > n) break;
+            cpal = d + pos; cnp = lct; pos += (size_t)lct * 3;
+        }
+        int interlace = (ipacked & 0x40) != 0;
+        if (iw <= 0 || ih <= 0 || iw > 4096 || ih > 4096 || pos >= n) break;
+        int minc = d[pos++];
+        if (minc < 2 || minc > 11) break;
+        unsigned char *data = NULL;
+        size_t dlen = 0, dcap = 0;
+        while (pos < n) {
+            int l = d[pos++];
+            if (l == 0) break;
+            if (pos + (size_t)l > n) l = (int)(n - pos);
+            if (l <= 0) break;
+            if (dlen + (size_t)l > dcap) {
+                size_t nc = dcap ? dcap * 2 : 1024;
+                while (nc < dlen + (size_t)l) nc *= 2;
+                unsigned char *nd = (unsigned char *)realloc(data, nc);
+                if (!nd) break;
+                data = nd; dcap = nc;
+            }
+            memcpy(data + dlen, d + pos, (size_t)l);
+            dlen += (size_t)l;
+            pos += (size_t)l;
+        }
+        if (!data) break;
+        size_t need = (size_t)iw * (size_t)ih;
+        unsigned char *idx = (unsigned char *)malloc(need);
+        size_t got = 0;
+        if (idx && gif_lzw(data, dlen, minc, idx, need, &got)) {
+            if (!cpal || cnp <= 0) cpal = pal;
+            if (cpal && cnp > 0) {
+                static const int st[4] = { 0, 4, 2, 1 };
+                static const int sp2[4] = { 8, 8, 4, 2 };
+                int src_row = 0;
+                int npass = interlace ? 4 : 1;
+                for (int p2 = 0; p2 < npass; p2++) {
+                    int y0 = interlace ? st[p2] : 0, ystep = interlace ? sp2[p2] : 1;
+                    for (int y = y0; y < ih; y += ystep) {
+                        if (src_row >= ih) break;
+                        int dy = iy + y;
+                        const unsigned char *rowp = idx + (size_t)src_row * (size_t)iw;
+                        src_row++;
+                        if (dy < 0 || dy >= sh) continue;
+                        for (int x = 0; x < iw; x++) {
+                            int dx = ix + x;
+                            if (dx < 0 || dx >= sw) continue;
+                            int ci = rowp[x];
+                            if (ci == transparent || ci >= cnp) continue;
+                            unsigned char *dst = rgb + ((size_t)dy * (size_t)sw + (size_t)dx) * 3;
+                            dst[0] = cpal[ci * 3]; dst[1] = cpal[ci * 3 + 1]; dst[2] = cpal[ci * 3 + 2];
+                        }
+                    }
+                }
+            }
+            ok = 1;
+        }
+        free(idx);
+        free(data);
+        if (ok) break;   /* first frame */
+    }
+    if (!ok) { free(rgb); return 0; }
+    out->w = sw; out->h = sh; out->rgb = rgb;
+    return 1;
+}
+
 static int aimg_decode(const unsigned char *d, size_t n, AImg *out) {
     memset(out, 0, sizeof(*out));
     if (n >= 2 && d[0] == 'B' && d[1] == 'M') return decode_bmp(d, n, out);
     if (n >= 2 && d[0] == 'P' && d[1] == '6') return decode_ppm(d, n, out);
     if (n >= 8 && d[0] == 137 && d[1] == 'P') return decode_png(d, n, out);
+    if (n >= 6 && memcmp(d, "GIF8", 4) == 0) return decode_gif(d, n, out);
     if (n >= 3 && d[0] == 0xFF && d[1] == 0xD8) {
         unsigned char *rgb = NULL; int w = 0, h = 0;
         if (!jpeg_decode_rgb(d, n, &rgb, &w, &h)) return 0;

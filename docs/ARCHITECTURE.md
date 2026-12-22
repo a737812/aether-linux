@@ -1,6 +1,6 @@
 # Aether Linux 架构设计
 
-版本 2.7.0 "Orion"
+版本 2.8.0 "Vega"
 
 ## 1. 总览
 
@@ -95,6 +95,36 @@
 - 安全：每应用 UID 沙箱 + 权限弹窗、Root Manager、Bootloader 锁、RSA-2048 仓库签名。
 - 明确不做 / 跳过：硬件音频输出、Android APK 内直接运行真实 `.axp/.asp`（由 proot / 小小容器替代）。
 
+
+## 2.8.0 "Vega" — enforcing SELinux, seccomp, session-scoped aetherd, browser JS/DOM/events
+
+- **Control socket model** (fixes a 2.7.0 regression): `/run/aetherd.sock` is 0666 local IPC now
+  (a logged-in desktop user at uid 2000 could not connect to the old 0600 root-only socket).
+  Every command is authenticated from `SO_PEERCRED`: privileged commands accept uid 0 or the
+  uid recorded in `/run/aether-login.uid` (written by `aurora-login` as root right before
+  `setuid`; removed when the login screen appears/exits). 2000-9999 are no longer blanket-trusted;
+  sandbox app uids (10000+) only get `status/ping/list/bl-status`.
+- **aetherd hardening**: `harden_process()` installs a seccomp-BPF denylist right before the main
+  loop (30 syscalls: ptrace, process_vm_*, kexec*, module loading, syslog, acct, clock changes,
+  swap, hostname, uselib, userfaultfd, bpf, perf_event_open, keyctl, open_by_handle_at,
+  io_uring_*; non-native ABI returns EPERM) and drops dangerous capabilities from the bounding
+  set (SYS_MODULE, SYS_PTRACE, SYS_RAWIO, SYS_TIME, SYSLOG, SYS_PACCT, AUDIT_CONTROL, MAC_ADMIN,
+  PERFMON, BPF). Children inherit both. `aetherd --harden-test` verifies the filter.
+- **SELinux**: policy loads in **enforcing** mode by default (`selinux=permissive` to relax,
+  `selinux=0` off). `selinux_label_tree()` applies `file_contexts` glob rules recursively to
+  `/system` (before it is remounted ro; an external `/system` partition is mounted rw, labelled,
+  then remounted ro). Sandboxed apps now enter `app_t` via `selinux_setexeccon`. Policy adds
+  desktop_t/shell_t -> init_t control-socket IPC, app_t/shell_t <-> desktop_t AGP socket rules,
+  same-domain `entrypoint`, and CAP_SYS_ADMIN/SYS_BOOT/MAC_ADMIN for init_t.
+- **Bootloader state**: `/etc/aether/bootloader.conf` carries a SHA-256 digest (v1 FNV files migrate
+  in place when valid; tampered state still wipes user data).
+- **Browser**: JS engine adds class/extends/super/static, arrow & function expressions, first-class
+  functions, try/catch/finally/throw, switch, do..while, for..of, template literals, JSON,
+  Object.*, richer String/Array/Number/Math methods. Persistent JS context (`js_ctx_*`), dynamic
+  DOM (createElement/appendChild/removeChild/querySelectorAll), addEventListener/onclick with click
+  dispatch by line hit-testing, setTimeout/setInterval pumped from the main loop. CSS `@media`.
+  GIF87a/89a decoder (LZW, GCT/LCT, transparency, interlace, first frame) added to aurora-img.h.
+  Raw-text `<script>/<style>` parsing no longer treats `k<4` as a tag.
 
 ## 2.7.0 "Orion" — shared accounts, 50k UID pool, aetherd privileged jobs
 

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -82,8 +83,12 @@ static void render(void) {
     ui_text(&ui, 16, H - 42, UI_MUTED, auto_t);
     ui_present(&ui);
 }
+#define SESSION_UID_FILE "/run/aether-login.uid"
 int main(void) {
     load_users();
+    /* no active desktop session while the login screen is shown: aetherd only
+     * authorises the uid recorded here (root-written) for privileged commands */
+    if (geteuid() == 0) unlink(SESSION_UID_FILE);
     if (ui_open(&ui, "Aether Login", 520, 480) < 0) {
         /* no compositor socket: just start the desktop as the first user */
         goto launch;
@@ -101,13 +106,13 @@ int main(void) {
         }
         agp_event ev;
         if (!ui_poll(&ui, &ev, 200)) continue;
-        if (ev.type == AGP_EV_CLOSE) { ui_close(&ui); return 0; }
+        if (ev.type == AGP_EV_CLOSE) { ui_close(&ui); if (geteuid() == 0) unlink(SESSION_UID_FILE); return 0; }
         if (ev.type == AGP_EV_KEY) {
             int k = ev.v[0];
             if (k == AGP_KEY_DOWN) sel = (sel + 1) % nusers;
             else if (k == AGP_KEY_UP) sel = (sel + nusers - 1) % nusers;
             else if (k == AGP_KEY_ENTER) break;
-            else if (k == AGP_KEY_ESC) { ui_close(&ui); return 0; }
+            else if (k == AGP_KEY_ESC) { ui_close(&ui); if (geteuid() == 0) unlink(SESSION_UID_FILE); return 0; }
         } else if (ev.type == AGP_EV_MOUSE_DOWN) {
             for (int i = 0; i < nusers; i++) {
                 int x, y, w, h;
@@ -130,6 +135,18 @@ launch:;
     setenv("LOGNAME", nm, 1);
     setenv("AETHER_USER", nm, 1);
     if (geteuid() == 0) {
+        /* Record the active console login session for aetherd (SO_PEERCRED admin
+         * checks accept only root or this uid). Written as root, 0644, in /run. */
+        int sf = open(SESSION_UID_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (sf >= 0) {
+            char sb[32];
+            int sn = snprintf(sb, sizeof(sb), "%d\n", uid);
+            ssize_t wr = write(sf, sb, (size_t)sn);
+            (void)wr;
+            close(sf);
+            chown(SESSION_UID_FILE, 0, 0);
+            chmod(SESSION_UID_FILE, 0644);
+        }
         /* Security: display + input devices are root-only by default; hand them to the
          * logged-in desktop user right before dropping privileges (0600 owned by uid). */
         static const char *devs[] = { "/dev/fb0", "/dev/dri/card0", "/dev/dri/card1", "/dev/tty0",

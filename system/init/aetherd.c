@@ -25,8 +25,19 @@
 #include <time.h>
 #include <sys/file.h>
 #include <dirent.h>
+#include <stddef.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <linux/seccomp.h>
+#include <linux/filter.h>
+#include <linux/audit.h>
+#include <linux/capability.h>
+
+#include "../aet/sha256.h"
 
 #define AETHERD_SOCK "/run/aetherd.sock"
+#define AETHER_LOGIN_UID_FILE "/run/aether-login.uid"
+#define AETHERD_VERSION "2.8.0"
 #define MAX_SERVICES 32
 #define MAX_ARGS 16
 
@@ -256,7 +267,9 @@ static void selinux_init(void) {
     }
     close(pf); close(lf);
     if (failed) { logmsg("selinux: policy load failed: %s", strerror(failed)); return; }
-    int enforce = boot_has("selinux=enforcing") ? 1 : 0;
+    /* Enforcing is the default since 2.8.0; boot with selinux=permissive to relax,
+     * selinux=0 to disable entirely (handled above). */
+    int enforce = boot_has("selinux=permissive") ? 0 : 1;
     int ef = open("/sys/fs/selinux/enforce", O_WRONLY);
     if (ef >= 0) { const char *v = enforce ? "1" : "0"; ssize_t r = write(ef, v, 1); (void)r; close(ef); }
     logmsg("selinux: policy loaded (%zu bytes), mode=%s", tot, enforce ? "enforcing" : "permissive");
@@ -329,13 +342,148 @@ static void selinux_label_group(const char *const *paths, const char *type,
     }
 }
 
+/* ---- recursive file_contexts labelling (aetherd plays setfiles) ---- */
+#define SEL_MAX_RULES 64
+static char g_sel_pat[SEL_MAX_RULES][96];
+static char g_sel_type[SEL_MAX_RULES][24];
+static int g_sel_nrules = -1;
+static int g_sel_ok = 0, g_sel_seen = 0, g_sel_shown = 0;
+
+static void selinux_load_rules(void) {
+    if (g_sel_nrules >= 0) return;
+    g_sel_nrules = 0;
+    FILE *f = fopen("/etc/selinux/file_contexts", "r");
+    if (!f) return;
+    char line[256];
+    while (fgets(line, sizeof(line), f) && g_sel_nrules < SEL_MAX_RULES) {
+        trim(line);
+        if (!line[0] || line[0] == '#') continue;
+        char *sp = line;
+        while (*sp && *sp != ' ' && *sp != '\t') sp++;
+        if (!*sp) continue;
+        *sp++ = 0;
+        while (*sp == ' ' || *sp == '\t') sp++;
+        char *te = sp;
+        while (*te && *te != ' ' && *te != '\t') te++;
+        *te = 0;
+        if (!sp[0]) continue;
+        snprintf(g_sel_pat[g_sel_nrules], sizeof(g_sel_pat[0]), "%s", line);
+        snprintf(g_sel_type[g_sel_nrules], sizeof(g_sel_type[0]), "%s", sp);
+        g_sel_nrules++;
+    }
+    fclose(f);
+}
+
+/* glob-lite matcher covering the syntax used in file_contexts:
+ * literal chars, ".*" (any run), "[^/]*" (any run of non-slash), "?" (one char),
+ * and a trailing "(/.*)?" (the path itself or anything below it). */
+static int sel_match_here(const char *p, const char *s) {
+    while (*p) {
+        if (p[0] == '.' && p[1] == '*') {
+            p += 2;
+            if (!*p) return 1;
+            for (const char *q = s;; q++) {
+                if (sel_match_here(p, q)) return 1;
+                if (!*q) return 0;
+            }
+        }
+        if (p[0] == '[' && p[1] == '^' && p[2] == '/' && p[3] == ']' && p[4] == '*') {
+            p += 5;
+            if (!*p) return 1;
+            for (const char *q = s;; q++) {
+                if (sel_match_here(p, q)) return 1;
+                if (!*q || *q == '/') return 0;
+            }
+        }
+        if (*p == '?') { p++; if (!*s) return 0; s++; continue; }
+        if (*p != *s) return 0;
+        p++; s++;
+    }
+    return *s == 0;
+}
+static int selinux_rule_match(const char *pat, const char *path) {
+    size_t pl = strlen(pat);
+    if (pl > 6 && strcmp(pat + pl - 6, "(/.*)?") == 0) {
+        char base[96];
+        if (pl - 6 >= sizeof(base)) return 0;
+        memcpy(base, pat, pl - 6);
+        base[pl - 6] = 0;
+        if (sel_match_here(base, path)) return 1;
+        size_t bl = strlen(base);
+        return strncmp(path, base, bl) == 0 && path[bl] == '/';
+    }
+    return sel_match_here(pat, path);
+}
+static const char *selinux_ctx_for(const char *path) {
+    const char *type = NULL;
+    for (int i = 0; i < g_sel_nrules; i++)
+        if (selinux_rule_match(g_sel_pat[i], path)) type = g_sel_type[i]; /* last match wins */
+    return type;
+}
+static void selinux_label_one(const char *path, int is_link) {
+    if (g_sel_seen > 8000) return;
+    const char *type = selinux_ctx_for(path);
+    if (!type) return;
+    char ctx[128];
+    int n = snprintf(ctx, sizeof(ctx), "system_u:object_r:%s:s0", type);
+    if (n <= 0 || (size_t)n >= sizeof(ctx)) return;
+    g_sel_seen++;
+    int r;
+    if (is_link) r = lsetxattr(path, "security.selinux", ctx, (size_t)n + 1, 0);
+    else {
+        int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        r = fd < 0 ? -1 : fsetxattr(fd, "security.selinux", ctx, (size_t)n + 1, 0);
+        int e = errno;
+        if (fd >= 0) close(fd);
+        if (r != 0) {
+            if (g_sel_shown < 6) { logmsg("selinux: cannot label %s as %s (%s)", path, type, strerror(e)); g_sel_shown++; }
+            return;
+        }
+    }
+    if (r == 0) g_sel_ok++;
+    else if (g_sel_shown < 6) { logmsg("selinux: cannot label %s as %s (%s)", path, type, strerror(errno)); g_sel_shown++; }
+}
+static void selinux_label_tree_walk(const char *dir, int depth) {
+    if (depth > 10 || g_sel_seen > 8000) return;
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *de;
+    while ((de = readdir(d))) {
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+        char p[512];
+        int n = snprintf(p, sizeof(p), "%s/%s", dir, de->d_name);
+        if (n <= 0 || (size_t)n >= sizeof(p)) continue;
+        struct stat st;
+        if (lstat(p, &st) != 0) continue;
+        if (S_ISLNK(st.st_mode)) { selinux_label_one(p, 1); continue; }
+        selinux_label_one(p, 0);
+        if (S_ISDIR(st.st_mode)) selinux_label_tree_walk(p, depth + 1);
+    }
+    closedir(d);
+}
+/* Recursively apply /etc/selinux/file_contexts to a directory tree.
+ * Runs before /system is remounted read-only (and on an external /system
+ * partition while it is still mounted rw). Returns number of labels applied. */
+static int selinux_label_tree(const char *root) {
+    selinux_load_rules();
+    if (g_sel_nrules <= 0) return 0;
+    int before = g_sel_ok;
+    struct stat st;
+    if (stat(root, &st) == 0 && S_ISDIR(st.st_mode)) selinux_label_tree_walk(root, 0);
+    return g_sel_ok - before;
+}
+
 static void selinux_label_files(void) {
     int ok = 0, seen = 0, shown = 0;
     selinux_label_group(g_label_init, "init_t", &ok, &seen, &shown);
     selinux_label_group(g_label_shell, "shell_t", &ok, &seen, &shown);
     selinux_label_group(g_label_desktop, "desktop_t", &ok, &seen, &shown);
     selinux_label_group(g_label_app, "app_t", &ok, &seen, &shown);
-    logmsg("selinux: labelled %d/%d files", ok, seen);
+    /* recursive pass over the whole /system tree using file_contexts */
+    selinux_load_rules();
+    if (g_sel_nrules > 0) selinux_label_tree_walk("/system", 0);
+    logmsg("selinux: labelled %d/%d files (tree rules: %d, applied: %d)",
+           ok + g_sel_ok, seen + g_sel_seen, g_sel_nrules, g_sel_ok);
 }
 
 /* ---------------- bootloader lock ----------------
@@ -343,7 +491,15 @@ static void selinux_label_files(void) {
  * aetherctl keeps all data; a tampered / third-party-modified state file is
  * treated as an illicit unlock -> user data is wiped and state resets to LOCKED. */
 #define BL_PATH "/etc/aether/bootloader.conf"
-static unsigned bl_checksum(const char *state) {
+/* 2.8.0: the state file carries a SHA-256 integrity digest ("aether-bl-v2|<state>")
+ * instead of the 32-bit FNV-1a checksum used up to 2.7.0. v1 files are migrated
+ * in place on first boot (accepted only if the legacy checksum matches). */
+static void bl_sha(const char *state, char out[65]) {
+    char buf[128];
+    snprintf(buf, sizeof(buf), "aether-bl-v2|%s", state);
+    sha256_hex(buf, strlen(buf), out);
+}
+static unsigned bl_checksum_v1(const char *state) {
     unsigned h = 2166136261u;
     const char *salt = "aether-bl-v1-golden-key";
     while (*salt) { h ^= (unsigned char)*salt++; h *= 16777619u; }
@@ -352,8 +508,10 @@ static unsigned bl_checksum(const char *state) {
 }
 static char g_bl_state[16] = "locked";
 static void bl_write(const char *state) {
-    char buf[128];
-    int n = snprintf(buf, sizeof(buf), "state=%s\ncheck=%08x\n", state, bl_checksum(state));
+    char chk[65];
+    bl_sha(state, chk);
+    char buf[192];
+    int n = snprintf(buf, sizeof(buf), "state=%s\ncheck=%s\nversion=2\n", state, chk);
     int f = open(BL_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (f >= 0) { ssize_t r = write(f, buf, (size_t)n); (void)r; close(f); }
     snprintf(g_bl_state, sizeof(g_bl_state), "%s", state);
@@ -361,16 +519,27 @@ static void bl_write(const char *state) {
 static void bl_init(void) {
     FILE *f = fopen(BL_PATH, "r");
     if (!f) { bl_write("locked"); logmsg("bootloader: LOCKED (first boot)"); return; }
-    char line[128], state[16] = "", check[32] = "";
+    char line[128], state[16] = "", check[96] = "";
     while (fgets(line, sizeof(line), f)) {
         trim(line);
         if (strncmp(line, "state=", 6) == 0) snprintf(state, sizeof(state), "%s", line + 6);
         else if (strncmp(line, "check=", 6) == 0) snprintf(check, sizeof(check), "%s", line + 6);
     }
     fclose(f);
-    char want[16];
-    snprintf(want, sizeof(want), "%08x", bl_checksum(state));
-    if (!state[0] || strcmp(check, want) != 0 || (strcmp(state, "locked") && strcmp(state, "unlocked"))) {
+    char want[80];
+    bl_sha(state, want);
+    int valid = state[0] && strcmp(check, want) == 0;
+    if (!valid && state[0] && strlen(check) == 8) {
+        /* legacy v1 FNV checksum: migrate to SHA-256 if it verifies */
+        char w1[16];
+        snprintf(w1, sizeof(w1), "%08x", bl_checksum_v1(state));
+        if (strcmp(check, w1) == 0) {
+            bl_write(state);
+            logmsg("bootloader: v1 state file migrated to SHA-256 (%s)", state);
+            return;
+        }
+    }
+    if (!valid || (strcmp(state, "locked") && strcmp(state, "unlocked"))) {
         logmsg("bootloader: TAMPER DETECTED — third-party unlock state is invalid; wiping user data");
         run_sh("rm -rf /data/home/* /data/var/lib/aet/* /data/var/cache/aet/* /data/ovl/upper/home/* /data/ovl/upper/var/lib/aet/* /data/ovl/upper/var/cache/aet/* 2>/dev/null");
         bl_write("locked");
@@ -586,8 +755,13 @@ static void setup_system_ro(void) {
     mkdir_p("/system", 0755);
     for (int i = 0; cands[i]; i++) {
         if (!path_exists(cands[i])) continue;
-        if (mount(cands[i], "/system", "ext4", MS_RDONLY, NULL) == 0) {
-            logmsg("aetherd: /system mounted read-only from %s", cands[i]);
+        /* mount rw first so the SELinux labels can be written (enforcing safety),
+         * recursive file_contexts pass, then remount read-only */
+        if (mount(cands[i], "/system", "ext4", 0, NULL) == 0) {
+            int n = selinux_label_tree("/system");
+            if (mount(NULL, "/system", NULL, MS_REMOUNT | MS_RDONLY, NULL) != 0)
+                logmsg("aetherd: WARNING: /system %s remount-ro failed: %s", cands[i], strerror(errno));
+            logmsg("aetherd: /system mounted read-only from %s (%d labels applied)", cands[i], n);
             return;
         }
     }
@@ -608,7 +782,7 @@ static void write_motd(void) {
     int desktop = (strcmp(g_runlevel, "desktop") == 0);
     char buf[640];
     snprintf(buf, sizeof(buf),
-        "\n  AETHER LINUX 2.7.0 \"Orion\"\n  ----------------------------\n"
+        "\n  AETHER LINUX 2.8.0 \"Vega\"\n  ----------------------------\n"
         "  %s\n"
         "  aetherctl status      init control\n"
         "  aet list              installed packages\n"
@@ -716,20 +890,39 @@ static void soft_reboot(void) {
 }
 
 /* ---------------- peer authentication (SO_PEERCRED) ----------------
- * The control socket is 0600 root-only, and every command is additionally
- * gated on the peer's kernel-reported credentials:
- *   uid 0          : full control (aetherctl as root, root shell)
- *   uid 2000-9999  : the logged-in desktop user -> reboot/poweroff, permission
- *                    requests for apps (perm-set), app home preparation
- *   other (sandbox app uids 10000+): read-only status/ping/list/bl-status
- */
+ * The control socket is 0666 (local IPC; every command is authenticated by the
+ * kernel-reported SO_PEERCRED uid, never by filesystem permissions alone):
+ *   uid 0          : full control (root shell / aetherctl as root)
+ *   logged-in uid  : the console desktop session user recorded in
+ *                    /run/aether-login.uid by aurora-login (root-written, 0644).
+ *                    A desktop session that never logged in (aether.nologin=1)
+ *                    runs as root -> covered by uid 0 above.
+ *   any other uid (e.g. sandbox apps 10000+): read-only status/ping/list/bl-status.
+ * (Up to 2.8.0 the socket was 0600 root-only and 2000-9999 were blanket-trusted;
+ *  a logged-in desktop user (uid 2000) could not connect at all while any
+ *  2000-9999 uid could administer if it did. 2.8.0 fixes both.) */
 static int peer_uid(int fd) {
     struct ucred cr;
     socklen_t cl = sizeof(cr);
     if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cr, &cl) != 0) return -1;
     return (int)cr.uid;
 }
-static int peer_can_admin(int uid) { return uid == 0 || (uid >= 2000 && uid < 10000); }
+static int active_login_uid(void) {
+    int f = open(AETHER_LOGIN_UID_FILE, O_RDONLY | O_CLOEXEC);
+    if (f < 0) return -1;
+    char b[32];
+    ssize_t n = read(f, b, sizeof(b) - 1);
+    close(f);
+    if (n <= 0) return -1;
+    b[n] = 0;
+    int u = atoi(b);
+    return (u >= 2000 && u < 10000) ? u : -1;
+}
+static int peer_can_admin(int uid) {
+    if (uid == 0) return 1;
+    int a = active_login_uid();
+    return a > 0 && uid == a;
+}
 
 /* /var/lib/aet/permissions.db line format: pkg|perm|1|<fingerprint>
  * Only aetherd (root) writes it; a grant is bound to the fingerprint of the
@@ -912,7 +1105,7 @@ static void handle_client(int fd) {
                                     svcs[i].name, svcs[i].pid > 0 ? "running" : "stopped", (int)svcs[i].pid, svcs[i].restarts);
         if (!off) snprintf(out, sizeof(out), "no services configured\n");
     } else if (strncmp(buf, "start ", 6) == 0) {
-        if (puid != 0) { snprintf(out, sizeof(out), "error: permission denied (root required)\n"); goto reply; }
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
         const char *nm = buf + 6;
         int found = 0;
         for (int i = 0; i < nsvc; i++) if (strcmp(svcs[i].name, nm) == 0) {
@@ -922,7 +1115,7 @@ static void handle_client(int fd) {
         }
         if (!found) snprintf(out, sizeof(out), "error: no such service '%s'\n", nm);
     } else if (strncmp(buf, "stop ", 5) == 0) {
-        if (puid != 0) { snprintf(out, sizeof(out), "error: permission denied (root required)\n"); goto reply; }
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
         const char *nm = buf + 5;
         int found = 0;
         for (int i = 0; i < nsvc; i++) if (strcmp(svcs[i].name, nm) == 0) {
@@ -949,7 +1142,7 @@ static void handle_client(int fd) {
         logmsg("bootloader: re-locked by user");
         snprintf(out, sizeof(out), "ok bootloader=locked\n");
     } else if (strncmp(buf, "runlevel ", 9) == 0) {
-        if (puid != 0) { snprintf(out, sizeof(out), "error: permission denied (root required)\n"); goto reply; }
+        if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
         set_runlevel(buf + 9);
         snprintf(out, sizeof(out), "ok runlevel=%s\n", g_runlevel);
     } else if (strcmp(buf, "reboot") == 0) {
@@ -1115,6 +1308,8 @@ static void handle_client(int fd) {
                         setenv("LANG", "C.UTF-8", 1);
                         setenv("AURORA_SOCK", sockp, 1);
                         if (auid == 0) setenv("AETHER_ROOTED", "1", 1);
+                        /* sandboxed apps run in app_t (SELinux) as well as their own UID */
+                        if (auid > 0) selinux_setexeccon("app_t");
                         if (auid > 0 && (setgid(auid) != 0 || setuid(auid) != 0)) {
                             fprintf(stderr, "aetherd: app-launch setuid(%s=%d) failed: %s\n", pkg, auid, strerror(errno));
                             _exit(127);
@@ -1277,7 +1472,9 @@ static void setup_socket(void) {
         close(listen_fd); listen_fd = -1; return;
     }
     chown(AETHERD_SOCK, 0, 0);
-    chmod(AETHERD_SOCK, 0600); /* root only; peers are checked with SO_PEERCRED */
+    /* local IPC: any local process may connect, but every command is authenticated
+     * with SO_PEERCRED (root or the active login session user may administer). */
+    chmod(AETHERD_SOCK, 0666);
     listen(listen_fd, 8);
 }
 
@@ -1396,10 +1593,180 @@ static void ab_mark_ok(void) {
     ab_write("ok", "1");
     ab_write("bootcount", "0");
 }
+/* ---------------- seccomp-BPF + capability bounding-set hardening ----------------
+ * Installed right before the main loop: aetherd and every child (desktop, shell,
+ * apps, services) inherit the filter. The denylist removes syscalls that no
+ * Aether component needs (module loading, ptrace, kexec, clock changes, swap,
+ * hostname/domainname changes, syslog, acct, bpf/perf, keyctl, io_uring, ...),
+ * so a compromised service cannot load modules or inspect other processes.
+ * The capability bounding set drops the matching privileged capabilities so
+ * children can never regain them. */
+#if defined(__x86_64__)
+#define AETHER_AUDIT_ARCH AUDIT_ARCH_X86_64
+#elif defined(__aarch64__)
+#define AETHER_AUDIT_ARCH AUDIT_ARCH_AARCH64
+#elif defined(__i386__)
+#define AETHER_AUDIT_ARCH AUDIT_ARCH_I386
+#endif
+
+static void harden_drop_caps(void) {
+    static const int caps[] = {
+        CAP_SYS_MODULE, CAP_SYS_PTRACE, CAP_SYS_RAWIO, CAP_SYS_TIME, CAP_SYSLOG,
+        CAP_SYS_PACCT, CAP_AUDIT_CONTROL, CAP_MAC_ADMIN,
+#ifdef CAP_PERFMON
+        CAP_PERFMON,
+#endif
+#ifdef CAP_BPF
+        CAP_BPF,
+#endif
+    };
+    int dropped = 0;
+    for (unsigned i = 0; i < sizeof(caps) / sizeof(caps[0]); i++)
+        if (prctl(PR_CAPBSET_DROP, caps[i], 0, 0, 0) == 0) dropped++;
+    logmsg("harden: capability bounding set narrowed (%d dropped)", dropped);
+}
+
+static int harden_seccomp(void) {
+#ifdef AETHER_AUDIT_ARCH
+    static const int deny[] = {
+#ifdef __NR_ptrace
+        __NR_ptrace,
+#endif
+#ifdef __NR_process_vm_readv
+        __NR_process_vm_readv,
+#endif
+#ifdef __NR_process_vm_writev
+        __NR_process_vm_writev,
+#endif
+#ifdef __NR_kexec_load
+        __NR_kexec_load,
+#endif
+#ifdef __NR_kexec_file_load
+        __NR_kexec_file_load,
+#endif
+#ifdef __NR_init_module
+        __NR_init_module,
+#endif
+#ifdef __NR_finit_module
+        __NR_finit_module,
+#endif
+#ifdef __NR_delete_module
+        __NR_delete_module,
+#endif
+#ifdef __NR_create_module
+        __NR_create_module,
+#endif
+#ifdef __NR_syslog
+        __NR_syslog,
+#endif
+#ifdef __NR_acct
+        __NR_acct,
+#endif
+#ifdef __NR_settimeofday
+        __NR_settimeofday,
+#endif
+#ifdef __NR_clock_settime
+        __NR_clock_settime,
+#endif
+#ifdef __NR_clock_adjtime
+        __NR_clock_adjtime,
+#endif
+#ifdef __NR_adjtimex
+        __NR_adjtimex,
+#endif
+#ifdef __NR_swapon
+        __NR_swapon,
+#endif
+#ifdef __NR_swapoff
+        __NR_swapoff,
+#endif
+#ifdef __NR_setdomainname
+        __NR_setdomainname,
+#endif
+#ifdef __NR_sethostname
+        __NR_sethostname,
+#endif
+#ifdef __NR_uselib
+        __NR_uselib,
+#endif
+#ifdef __NR_userfaultfd
+        __NR_userfaultfd,
+#endif
+#ifdef __NR_bpf
+        __NR_bpf,
+#endif
+#ifdef __NR_perf_event_open
+        __NR_perf_event_open,
+#endif
+#ifdef __NR_keyctl
+        __NR_keyctl,
+#endif
+#ifdef __NR_add_key
+        __NR_add_key,
+#endif
+#ifdef __NR_request_key
+        __NR_request_key,
+#endif
+#ifdef __NR_open_by_handle_at
+        __NR_open_by_handle_at,
+#endif
+#ifdef __NR_io_uring_setup
+        __NR_io_uring_setup,
+#endif
+#ifdef __NR_io_uring_enter
+        __NR_io_uring_enter,
+#endif
+#ifdef __NR_io_uring_register
+        __NR_io_uring_register,
+#endif
+    };
+    struct sock_filter f[128];
+    int n = 0;
+    const int nd = (int)(sizeof(deny) / sizeof(deny[0]));
+    if (4 + nd * 2 + 1 > (int)(sizeof(f) / sizeof(f[0]))) return -1;
+    /* non-native ABI (e.g. 32-bit compat) is refused outright: syscall numbers
+     * of the compat table would bypass the denylist below */
+    f[n++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (unsigned)offsetof(struct seccomp_data, arch));
+    f[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AETHER_AUDIT_ARCH, 1, 0);
+    f[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA));
+    f[n++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (unsigned)offsetof(struct seccomp_data, nr));
+    for (int i = 0; i < nd; i++) {
+        f[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (unsigned)deny[i], 0, 1);
+        f[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA));
+    }
+    f[n++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+    struct sock_fprog prog;
+    prog.len = (unsigned short)n;
+    prog.filter = f;
+    if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog) != 0) {
+        logmsg("harden: seccomp filter not installed: %s", strerror(errno));
+        return -1;
+    }
+    return nd;
+#else
+    return -1;
+#endif
+}
+static void harden_process(void) {
+    harden_drop_caps();
+    int nd = harden_seccomp();
+    if (nd > 0) logmsg("harden: seccomp-BPF active (%d syscalls denied)", nd);
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0)) {
-        printf("aetherd 2.7.0 (Aether Linux init)\n");
+        printf("aetherd " AETHERD_VERSION " (Aether Linux init)\n");
         return 0;
+    }
+    if (argc > 1 && strcmp(argv[1], "--harden-test") == 0) {
+        int nd = harden_seccomp();
+        if (nd <= 0) { printf("harden-test: seccomp unavailable (%s)\n", strerror(errno)); return 1; }
+        errno = 0;
+        long pr = syscall(SYS_ptrace, 0 /* PTRACE_TRACEME */, 0, 0, 0);
+        int pr_err = errno;
+        long pid = syscall(SYS_getpid);
+        printf("harden-test: denied=%d ptrace_rc=%ld ptrace_errno=%d getpid=%ld\n", nd, pr, pr_err, pid);
+        return (pr == -1 && pr_err == EPERM && pid > 0) ? 0 : 2;
     }
     int is_pid1 = (getpid() == 1);
     signal(SIGCHLD, on_chld);
@@ -1420,7 +1787,7 @@ int main(int argc, char **argv) {
             _exit(0);
         }
         waitpid(-1, NULL, 0);
-        logmsg("aetherd: Aether Linux 2.7.0 'Orion' booting (kernel init)");
+        logmsg("aetherd: Aether Linux 2.8.0 'Vega' booting (kernel init)");
     }
     if (is_pid1) { setup_persist(); selinux_init(); setup_system_ro(); setup_home_perms(); grant_display_access(); ab_init(); bl_init(); run_modules(); start_network(); }
 
@@ -1428,6 +1795,7 @@ int main(int argc, char **argv) {
     logmsg("aetherd: runlevel=%s", g_runlevel);
     if (is_pid1) write_motd();
     setup_socket();
+    harden_process();   /* inherited by services, desktop, shell and sandbox apps */
     if (is_pid1) {
         for (int i = 0; i < nsvc; i++) svcs[i].autostart = 1;
         start_services();

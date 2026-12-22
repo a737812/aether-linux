@@ -4,7 +4,7 @@
 # Installs the arm64 proot rootfs under $PREFIX/opt/aether-proot and creates the `aether` command.
 set -eu
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
-VER="${AETHER_VERSION:-2.7.0}"
+VER="${AETHER_VERSION:-2.8.0}"
 REL="https://github.com/a737812/aether-linux/releases/download/v${VER}"
 DIR="$PREFIX/opt/aether-proot"
 BIN="$PREFIX/bin/aether"

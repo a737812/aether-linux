@@ -22,7 +22,7 @@
 #include <time.h>
 #include <ctype.h>
 
-#define VERSION "2.7.0"
+#define VERSION "2.8.0"
 
 static const char *g_root = "";
 static char g_rootbuf[512];
@@ -1331,7 +1331,7 @@ static int cmd_init(int argc, char **argv) {
     char buf[1024], id[160];
     snprintf(id, sizeof(id), "org.example.%s", name);
     snprintf(buf, sizeof(buf),
-             "type=application\nid=%s\nname=%s\nversion=2.7.0\ndescription=%s demo app\n"
+             "type=application\nid=%s\nname=%s\nversion=2.8.0\ndescription=%s demo app\n"
              "mode=bytecode\nentry=code/app.abc\ncategory=Utility\npermissions=gui\n",
              id, name, name);
     if (write_file(p, buf, strlen(buf), 0644) < 0) { fprintf(stderr, "aet: cannot write %s\n", p); return 1; }
@@ -1563,7 +1563,7 @@ int main(int argc, char **argv) {
     }
     const char *cmd = argv[1];
     if (strcmp(cmd, "version") == 0 || strcmp(cmd, "--version") == 0) {
-        printf("aet %s (Aether Linux 2.7.0 Orion)\n", VERSION);
+        printf("aet %s (Aether Linux 2.8.0 Vega)\n", VERSION);
         return 0;
     }
     if (strcmp(cmd, "build") == 0) return cmd_build(argc, argv);

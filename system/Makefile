@@ -13,8 +13,8 @@ all: $(BIN)/aetherd $(BIN)/aetherctl $(BIN)/aet $(BIN)/avm $(BIN)/aot $(BIN)/abc
 $(BIN):
 	mkdir -p $(BIN)
 
-$(BIN)/aetherd: init/aetherd.c | $(BIN)
-	$(CC) $(CFLAGS) -o $@ $<
+$(BIN)/aetherd: init/aetherd.c aet/sha256.c | $(BIN)
+	$(CC) $(CFLAGS) -o $@ init/aetherd.c aet/sha256.c
 $(BIN)/aetherctl: init/aetherctl.c aet/sha256.c | $(BIN)
 	$(CC) $(CFLAGS) -o $@ init/aetherctl.c aet/sha256.c
 $(BIN)/aet: aet/aet.c aet/zip.c aet/sha256.c aet/rsa.c | $(BIN)

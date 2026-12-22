@@ -106,11 +106,16 @@ INIT_CAP = ["chown", "dac_override", "dac_read_search", "fowner", "fsetid", "kil
             "setuid", "setpcap", "net_bind_service", "net_broadcast", "net_admin", "net_raw",
             "ipc_lock", "ipc_owner", "sys_module", "sys_chroot", "sys_nice", "sys_resource",
             "sys_time", "sys_tty_config", "mknod", "lease", "audit_write", "audit_control",
-            "setfcap", "mac_override", "syslog", "wake_alarm", "audit_read", "perfmon"]
+            "setfcap", "mac_override", "syslog", "wake_alarm", "audit_read", "perfmon",
+            # 2.8.0 (enforcing by default): aetherd mounts /system, /data and selinuxfs,
+            # labels files (mac_admin) and powers off / reboots (sys_boot).
+            "sys_admin", "sys_boot", "mac_admin"]
 for t in ["kernel_t", "init_t", "unconfined_t", "desktop_t", "shell_t", "app_t"] + OBJ:
     full_domain("init_t", t, INIT_CAP)
 for cls in ["process", "process2", "system", "filesystem", "security", "fd"]:
     allow("init_t", "self", cls)
+# init_t0 capability2: file labelling needs CAP_MAC_ADMIN (security.selinux xattr)
+allow("init_t", "self", "capability2", only=["mac_admin", "mac_override", "syslog", "audit_read", "wake_alarm"])
 w("")
 
 # ---- desktop_t: display / input / network / home & tmp storage ----
@@ -199,13 +204,43 @@ for t in LABEL_TYPES:
 for t in ["file_t", "unlabeled_t"]:
     allow("init_t", t, "file", only=["relabelfrom", "relabelto"])
     allow("init_t", t, "dir", only=["relabelfrom", "relabelto"])
+    allow("init_t", t, "lnk_file", only=["relabelfrom", "relabelto", "getattr", "read"])
     allow("init_t", t, "filesystem", only=["associate"])
 # a domain must be able to read & execute the binaries carrying its own label
 for t in LABEL_TYPES:
     allow(t, t, "file", only=["read", "execute", "execute_no_trans", "getattr", "open",
-                              "map", "ioctl", "lock"])
+                              "map", "ioctl", "lock", "entrypoint"])
     allow(t, t, "dir", only=["search", "getattr", "open", "read", "ioctl", "lock"])
     allow(t, t, "lnk_file", only=["getattr", "read", "open"])
+# local IPC (2.8.0): the desktop session (desktop_t), terminal apps (shell_t) and
+# sandboxed apps (app_t) talk to aetherd's control socket (init_t) and to each
+# other's AGP sockets (desktop is the AGP server; every client connects to it).
+# app_t is NOT allowed connectto init_t: sandboxed apps cannot reach aetherd even
+# if the socket mode is 0666 (the SO_PEERCRED check also refuses non-session uids).
+for dom in ["desktop_t", "shell_t"]:
+    allow(dom, "init_t", "unix_stream_socket", only=["connectto", "read", "write", "getattr",
+                                                     "getopt", "setopt", "shutdown", "ioctl"])
+    allow(dom, "init_t", "fd", only=["use"])
+    allow("init_t", dom, "unix_stream_socket", only=["read", "write", "getattr", "ioctl"])
+    allow("init_t", dom, "fd", only=["use"])
+for dom in ["app_t", "shell_t"]:
+    allow(dom, "desktop_t", "unix_stream_socket", only=["connectto", "read", "write", "getattr",
+                                                        "getopt", "setopt", "shutdown", "ioctl"])
+    allow(dom, "desktop_t", "fd", only=["use"])
+    allow("desktop_t", dom, "unix_stream_socket", only=["read", "write", "getattr", "ioctl",
+                                                        "accept", "shutdown"])
+    allow("desktop_t", dom, "fd", only=["use", "receive", "send"])
+    allow(dom, "self", "fd", only=["use", "receive", "send"])
+allow("app_t", "self", "unix_stream_socket", only=["connectto", "read", "write", "getattr",
+                                                    "getopt", "setopt", "shutdown", "ioctl",
+                                                    "create", "bind", "listen", "accept",
+                                                    "name_bind"])
+for dom in ["desktop_t", "shell_t", "init_t", "app_t"]:
+    allow(dom, "init_t", "unix_dgram_socket", only=["sendto", "recvfrom", "write", "read", "getattr"])
+    allow(dom, "desktop_t", "unix_dgram_socket", only=["sendto", "recvfrom", "write", "read", "getattr"])
+    allow(dom, "self", "unix_dgram_socket", only=["sendto", "recvfrom", "write", "read", "getattr",
+                                                  "create", "bind", "connect", "getopt", "setopt"])
+allow("init_t", "app_t", "fd", only=["use", "receive", "send"])
 # cross-domain exec: the desktop launches /bin/sh and sandbox apps (switching to
 # app_t/shell_t via setexeccon), app_t itself runs "/bin/sh -c <app>", and the
 # shell can start the desktop -> the *new* domain needs "entrypoint" on the

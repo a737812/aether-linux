@@ -19,12 +19,16 @@ chk_not() {
 
 echo "== S1: aetherd control socket auth + device perms =="
 chk_has system/init/aetherd.c 'SO_PEERCRED' "socket peers checked via SO_PEERCRED"
-chk_has system/init/aetherd.c 'chmod\(AETHERD_SOCK, 0600\)' "aetherd.sock mode 0600"
-chk_not system/init/aetherd.c 'chmod\(AETHERD_SOCK, 0666\)' "no world-writable control socket"
+# v2.8.0: the socket is 0666 local IPC (a logged-in desktop user could not connect
+# to the old 0600 root-only socket) and every command is authenticated with
+# SO_PEERCRED: only root or the active login session uid may administer.
+chk_has system/init/aetherd.c 'chmod\(AETHERD_SOCK, 0666\)' "aetherd.sock local IPC mode 0666"
+chk_has system/init/aetherd.c 'active_login_uid\(\)' "admin requires root or the active login session uid"
 chk_not system/init/aetherd.c 'chmod\("/run", 0777\)' "/run is not 0777"
 chk_not system/init/aetherd.c 'chmod\("/dev/(fb0|dri/card0|console|tty0|tty1)", 0666\)' "no 0666 display/tty devices"
 chk_not system/init/aetherd.c 'chmod\(p, 0666\)' "no 0666 input devices"
-chk_has system/init/aetherd.c 'puid != 0' "privileged commands require uid 0"
+chk_has system/init/aetherd.c 'peer_can_admin\(puid\)' "privileged commands gated by peer_can_admin"
+chk_not system/init/aetherd.c 'uid >= 2000 && uid < 10000\); }' "2000-9999 are no longer blanket-trusted"
 chk_has system/aurora/aurora-login.c 'chown\(devs\[di\], uid, uid\)' "login hands devices to the logged-in user"
 
 echo "== S2: browser fetch without shell / without TLS downgrade =="
