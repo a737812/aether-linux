@@ -371,7 +371,7 @@ system_build() {
     warn "cross zlib missing, building it first"
     zlib_build
   fi
-  local cflags="-O2 -Wall -Wextra -Wno-unused-parameter -I$ZLIB_PREFIX/include -L$ZLIB_PREFIX/lib"
+  local cflags="-O2 -Wall -Wextra -Wno-unused-parameter -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wformat=2 -I$ZLIB_PREFIX/include -L$ZLIB_PREFIX/lib"
   make -C "$ROOT/system" --no-print-directory BUILD="$bindir" clean >/dev/null 2>&1 || true
   # The Makefile's goals are $(BIN)/<name>, i.e. absolute paths here.
   local goals=() b

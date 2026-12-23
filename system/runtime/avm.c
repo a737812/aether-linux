@@ -34,14 +34,24 @@ static uint16_t rd_u16(const uint8_t *c) { return (uint16_t)(c[0] | (c[1] << 8))
 #define VM_STACK 1024
 #define VM_LOCALS 256
 #define VM_MAX_DEPTH 2000
+#define VM_FRAME (VM_LOCALS + VM_STACK)
+/* Interpreter frames live on the heap (one 10 KiB slot per call depth).
+ * Keeping them on the C stack overflowed at ~800 nested calls, long before
+ * VM_MAX_DEPTH could be reached. */
+static int64_t *g_frames = NULL;
 
 static int64_t vm_call(uint32_t fidx, const int64_t *args) {
     if (fidx >= g_prog.nfunc) { fprintf(stderr, "avm: bad function index %u\n", fidx); return 0; }
     if (g_depth >= VM_MAX_DEPTH) { fprintf(stderr, "avm: stack overflow (recursion too deep)\n"); _exit(70); }
     g_depth++;
     AbcFunc *fn = &g_prog.funcs[fidx];
-    int64_t locals[VM_LOCALS];
-    int64_t st[VM_STACK];
+    if (!g_frames) {
+        g_frames = (int64_t *)calloc((size_t)VM_MAX_DEPTH * VM_FRAME, sizeof(int64_t));
+        if (!g_frames) { fprintf(stderr, "avm: out of memory\n"); _exit(127); }
+    }
+    int64_t *frame = g_frames + (size_t)(g_depth - 1) * VM_FRAME;
+    int64_t *locals = frame;
+    int64_t *st = frame + VM_LOCALS;
     int sp = 0;
     uint32_t pc = 0, n = fn->code_len;
     const uint8_t *c = fn->code;

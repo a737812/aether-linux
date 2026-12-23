@@ -60,11 +60,24 @@ static void mkparent(const char *path) {
 }
 static int write_file(const char *path, const void *data, size_t size, int mode) {
     mkparent(path);
-    FILE *f = fopen(path, "wb");
-    if (!f) { fprintf(stderr, "aet: cannot write %s: %s\n", path, strerror(errno)); return -1; }
-    if (size) fwrite(data, 1, size, f);
-    fclose(f);
-    chmod(path, (mode_t)mode);
+    /* O_NOFOLLOW: a package must not be able to write through a symlink (e.g. into
+     * an arbitrary root-owned file). fchmod after creation keeps the mode exact. */
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, (mode_t)mode);
+    if (fd < 0) { fprintf(stderr, "aet: cannot write %s: %s\n", path, strerror(errno)); return -1; }
+    const unsigned char *p = (const unsigned char *)data;
+    size_t left = size;
+    while (left > 0) {
+        ssize_t w = write(fd, p, left);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            fprintf(stderr, "aet: write %s failed: %s\n", path, strerror(errno));
+            close(fd);
+            return -1;
+        }
+        p += w; left -= (size_t)w;
+    }
+    fchmod(fd, (mode_t)mode);
+    close(fd);
     return 0;
 }
 static unsigned char *read_file(const char *path, size_t *size) {
@@ -144,6 +157,8 @@ static int verify_sha256(EntryList *l) {
     const char *p = (const char *)sl->data;
     const char *end = p + sl->size;
     int bad = 0, checked = 0;
+    int *seen = (int *)calloc((size_t)(l->n > 0 ? l->n : 1), sizeof(int));
+    if (!seen) return -1;
     while (p < end) {
         const char *nl = memchr(p, '\n', (size_t)(end - p));
         size_t len = nl ? (size_t)(nl - p) : (size_t)(end - p);
@@ -161,6 +176,7 @@ static int verify_sha256(EntryList *l) {
             checked++;
             if (!en) { fprintf(stderr, "aet: sha256: missing entry %s\n", e_name); bad = 1; }
             else {
+                if (en >= l->e && en < l->e + l->n) seen[en - l->e] = 1;
                 char got[65];
                 sha256_hex(en->data, en->size, got);
                 if (strcmp(got, hex) != 0) { fprintf(stderr, "aet: sha256 mismatch for %s\n", e_name); bad = 1; }
@@ -168,6 +184,12 @@ static int verify_sha256(EntryList *l) {
         }
         p = nl ? nl + 1 : end;
     }
+    /* every package entry (except the manifest itself) must be covered */
+    for (int i = 0; i < l->n; i++) {
+        if (strcmp(l->e[i].name, "aether.sha256") == 0) continue;
+        if (!seen[i]) { fprintf(stderr, "aet: sha256: entry not in manifest: %s\n", l->e[i].name); bad = 1; }
+    }
+    free(seen);
     if (bad) return -1;
     (void)checked;
     return 0;
@@ -480,6 +502,16 @@ static int pkg_name_safe(const char *n) {
     for (const char *q = n; *q; q++)
         if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') ||
               *q == '.' || *q == '_' || *q == '-')) return 0;
+    return 1;
+}
+/* relative in-package path (entry=, files/): no absolute paths, no "..", no backslash/control chars */
+static int relpath_safe(const char *p) {
+    if (!p || !p[0] || p[0] == '/') return 0;
+    if (strstr(p, "..")) return 0;
+    for (const char *q = p; *q; q++) {
+        unsigned char c = (unsigned char)*q;
+        if (c < 0x20 || c == 0x7f || *q == '\\') return 0;
+    }
     return 1;
 }
 /* remove every line whose first '|' field equals key from a text db */
@@ -999,9 +1031,22 @@ static int install_file(const char *path, int depth) {
 
     size_t flist_cap = 65536, flist_len = 0;
     char *flist = (char *)malloc(flist_cap);
+    if (!flist) { list_free(&l); return 1; }
     flist[0] = 0;
-    #define ADD_FLIST(p) do { if (flist_len + strlen(p) + 2 > flist_cap) {} \
-        flist_len += (size_t)snprintf(flist + flist_len, flist_cap - flist_len, "%s\n", (p)); } while (0)
+    #define ADD_FLIST(p) do { \
+        size_t _pl = strlen(p); \
+        if (flist_len + _pl + 2 > flist_cap) { \
+            size_t _nc = flist_cap; \
+            while (_nc < flist_len + _pl + 2) _nc *= 2; \
+            char *_nf = (char *)realloc(flist, _nc); \
+            if (!_nf) { free(flist); list_free(&l); return 1; } \
+            flist = _nf; flist_cap = _nc; \
+        } \
+        memcpy(flist + flist_len, (p), _pl); \
+        flist_len += _pl; \
+        flist[flist_len++] = '\n'; \
+        flist[flist_len] = 0; \
+    } while (0)
 
     if (!is_app) {
         for (int i = 0; i < l.n; i++) {
@@ -1048,6 +1093,10 @@ static int install_file(const char *path, int depth) {
         char mode[32] = "", entry[256] = "";
         meta_get(&l, "mode", mode, sizeof(mode));
         meta_get(&l, "entry", entry, sizeof(entry));
+        if (entry[0] && !relpath_safe(entry)) {
+            fprintf(stderr, "aet: unsafe entry path '%s' — refusing\n", entry);
+            list_free(&l); return 1;
+        }
         for (int i = 0; i < l.n; i++) {
             Entry *en = &l.e[i];
             if (en->name[0] == '/' || strstr(en->name, "..")) continue;
@@ -1206,6 +1255,7 @@ static int cmd_remove(const char *name) {
 static int cmd_run(int argc, char **argv) {
     if (argc < 3) { fprintf(stderr, "usage: aet run <appid> [args...]\n"); return 2; }
     const char *id = argv[2];
+    if (!pkg_name_safe(id)) { fprintf(stderr, "aet: unsafe app id '%s'\n", id); return 1; }
     char appdir[600];
     snprintf(appdir, sizeof(appdir), "%s/usr/share/aether/apps/%s", root(), id);
     char info[1200];
@@ -1225,7 +1275,7 @@ static int cmd_run(int argc, char **argv) {
         p = nl + 1;
     }
     free(md);
-    if (!entry[0]) { fprintf(stderr, "aet: bad appinfo for %s\n", id); return 1; }
+    if (!entry[0] || !relpath_safe(entry)) { fprintf(stderr, "aet: bad appinfo for %s\n", id); return 1; }
     char *newargv[64];
     int ai = 0;
     if (strcmp(mode, "bytecode") == 0) {
@@ -1242,8 +1292,7 @@ static int cmd_run(int argc, char **argv) {
         }
     } else {
         char full[1200];
-        if (entry[0] == '/') snprintf(full, sizeof(full), "%s%s", root(), entry);
-        else snprintf(full, sizeof(full), "%s/%s", appdir, entry);
+        snprintf(full, sizeof(full), "%s/%s", appdir, entry);
         newargv[ai++] = strdup(full);
     }
     newargv[ai++] = (char *)id;

@@ -263,8 +263,14 @@ w("")
 EXEMPT_CLASSES = {"capability", "capability2", "cap_userns", "cap2_userns", "security",
                   "system", "kernel_service", "process", "process2", "bpf", "user_namespace"}
 BROAD_CLASSES = [c for c in CLASSES if c not in EXEMPT_CLASSES]
+# Only object types outside the domain set (unlabeled/file/devnull + kernel
+# objects) get the coarse access: cross-domain access to another domain's
+# files/processes is governed by the explicit least-privilege rules above
+# (read/execute/entrypoint, local sockets, fork/wait/signal).  In particular
+# an app must never be able to write shell_t/init_t/desktop_t files.
+BROAD_TARGETS = OBJ
 for dom in ["desktop_t", "shell_t", "app_t"]:
-    for t in ALL_TYPES:
+    for t in BROAD_TARGETS:
         for cls in BROAD_CLASSES:
             allow(dom, t, cls)
 
@@ -292,7 +298,7 @@ PROC_SHARED = ["fork", "sigchld", "sigkill", "sigstop", "signull", "signal", "ge
                "setexec", "setfscreate", "noatsecure", "siginh", "setrlimit", "rlimitinh",
                "setkeycreate", "setsockcreate", "getrlimit"]
 TRANS_PAIRS = {("desktop_t", "shell_t"), ("desktop_t", "app_t"), ("shell_t", "desktop_t"),
-               ("shell_t", "app_t"), ("app_t", "shell_t")}
+               ("shell_t", "app_t")}
 for dom in ["desktop_t", "shell_t", "app_t"]:
     for tgt in ["init_t", "desktop_t", "shell_t", "app_t"]:
         perms = list(PROC_SHARED)

@@ -58,31 +58,35 @@ int abc_load(const char *path, AbcProgram *p) {
         free(buf); return -1;
     }
     p->consts = (char **)calloc(p->nconst ? p->nconst : 1, sizeof(char *));
+    if (!p->consts) { fprintf(stderr, "abc: out of memory\n"); free(buf); return -1; }
     for (uint32_t i = 0; i < p->nconst; i++) {
         p->consts[i] = rd_str(&r);
-        if (!p->consts[i]) { fprintf(stderr, "abc: bad const pool at %u\n", i); free(buf); return -1; }
+        if (!p->consts[i]) { fprintf(stderr, "abc: bad const pool at %u\n", i); free(buf); abc_free(p); return -1; }
     }
     p->funcs = (AbcFunc *)calloc(p->nfunc ? p->nfunc : 1, sizeof(AbcFunc));
+    if (!p->funcs) { fprintf(stderr, "abc: out of memory\n"); free(buf); abc_free(p); return -1; }
     for (uint32_t i = 0; i < p->nfunc; i++) {
         AbcFunc *fn = &p->funcs[i];
         fn->name = rd_str(&r);
-        if (!fn->name) { fprintf(stderr, "abc: bad function %u\n", i); free(buf); return -1; }
+        if (!fn->name) { fprintf(stderr, "abc: bad function %u\n", i); free(buf); abc_free(p); return -1; }
         uint8_t fh[8];
-        if (rd_bytes(&r, fh, 8) < 0) { fprintf(stderr, "abc: truncated function header\n"); free(buf); return -1; }
+        if (rd_bytes(&r, fh, 8) < 0) { fprintf(stderr, "abc: truncated function header\n"); free(buf); abc_free(p); return -1; }
         fn->nlocals = rd16(fh);
         fn->nparams = rd16(fh + 2);
         fn->code_len = rd32(fh + 4);
         if (fn->code_len > 16 * 1024 * 1024 || r.off + fn->code_len > r.n) {
             fprintf(stderr, "abc: bad code length in %s\n", fn->name);
-            free(buf); return -1;
+            free(buf); abc_free(p); return -1;
         }
         fn->code = (uint8_t *)malloc(fn->code_len ? fn->code_len : 1);
+        if (!fn->code) { fprintf(stderr, "abc: out of memory\n"); free(buf); abc_free(p); return -1; }
         memcpy(fn->code, r.p + r.off, fn->code_len);
         r.off += fn->code_len;
     }
     free(buf);
     if (p->entry >= p->nfunc) {
         fprintf(stderr, "abc: entry %u out of range (nfunc=%u)\n", p->entry, p->nfunc);
+        abc_free(p);
         return -1;
     }
     return 0;

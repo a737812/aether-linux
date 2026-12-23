@@ -88,6 +88,9 @@ jobs:
       - name: Build ISO
         run: bash scripts/mkiso.sh
 
+      - name: SELinux policy least-privilege check
+        run: python3 tools/check_selinux_policy.py
+
       - name: UI layout check (phone 480x854 + desktop)
         run: bash scripts/ui-test.sh
 

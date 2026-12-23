@@ -60,6 +60,7 @@ int zip_read_file(const char *path, zip_iter_fn fn, void *user) {
         unsigned clen = rd16(buf + p + 32);
         unsigned loff = rd32(buf + p + 42);
         char name[512];
+        if ((long)p + 46 + (long)nlen + (long)elen + (long)clen > fsz) { fprintf(stderr, "zip: truncated central directory\n"); rc = -1; break; }
         if (nlen >= sizeof(name)) { fprintf(stderr, "zip: name too long\n"); rc = -1; break; }
         memcpy(name, buf + p + 46, nlen); name[nlen] = 0;
         if ((long)loff + 30 > fsz || rd32(buf + loff) != 0x04034b50) { fprintf(stderr, "zip: bad local header\n"); rc = -1; break; }
@@ -70,11 +71,16 @@ int zip_read_file(const char *path, zip_iter_fn fn, void *user) {
         unsigned char *out = NULL;
         size_t olen = 0;
         if (method == 0) {
+            /* stored entries must have usize == csize and stay inside the file */
+            if (usize != csize || doff + (long)usize > fsz) { fprintf(stderr, "zip: bad stored entry %s\n", name); rc = -1; break; }
             out = (unsigned char *)malloc(usize ? usize : 1);
+            if (!out) { fprintf(stderr, "zip: out of memory\n"); rc = -1; break; }
             if (usize) memcpy(out, buf + doff, usize);
             olen = usize;
         } else if (method == 8) {
+            if (usize > 256u * 1024u * 1024u) { fprintf(stderr, "zip: entry too large: %s\n", name); rc = -1; break; }
             out = (unsigned char *)malloc(usize ? usize : 1);
+            if (!out) { fprintf(stderr, "zip: out of memory\n"); rc = -1; break; }
             size_t got = 0;
             if (inflate_raw(buf + doff, csize, out, usize, &got) < 0) {
                 fprintf(stderr, "zip: inflate failed for %s\n", name);

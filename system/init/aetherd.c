@@ -16,6 +16,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <sys/reboot.h>
 #include <sys/poll.h>
@@ -65,6 +66,7 @@ static void logmsg(const char *fmt, ...) {
     va_start(ap, fmt);
     int n = vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
+    if (n > (int)sizeof(buf) - 1) n = (int)sizeof(buf) - 1; /* vsnprintf returns the untruncated length */
     if (n > 0) {
         int fd = open("/dev/console", O_WRONLY | O_NOCTTY);
         if (fd < 0) fd = 2;
@@ -1023,7 +1025,7 @@ static void perm_db_set(const char *pkg, const char *perm, int on) {
 static int pkgkey_ok(const char *pkg) {
     if (!pkg || !pkg[0]) return 0;
     if (strncmp(pkg, "shared:", 7) == 0) pkg += 7;
-    if (!pkg[0] || strstr(pkg, "..")) return 0;
+    if (!pkg[0] || strstr(pkg, "..") || strcmp(pkg, ".") == 0) return 0;
     for (const char *q = pkg; *q; q++)
         if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') || *q == '.' || *q == '_' || *q == '-')) return 0;
     return 1;
@@ -1130,6 +1132,11 @@ static void apphome_prepare(const char *pkg, int uid) {
 }
 
 static void handle_client(int fd) {
+    /* The socket is world-connectable and handled synchronously by PID 1:
+     * never let a silent or slow client block init forever. */
+    struct timeval tv = { 5, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
     char buf[2048];
     ssize_t n = read(fd, buf, sizeof(buf) - 1);
     if (n <= 0) { close(fd); return; }
@@ -1145,9 +1152,12 @@ static void handle_client(int fd) {
                  (int)getpid(), g_runlevel, nsvc, (int)g_desktop_pid);
     } else if (strcmp(buf, "list") == 0) {
         size_t off = 0;
-        for (int i = 0; i < nsvc && off < sizeof(out) - 128; i++)
-            off += (size_t)snprintf(out + off, sizeof(out) - off, "%s %s pid=%d restarts=%d\n",
-                                    svcs[i].name, svcs[i].pid > 0 ? "running" : "stopped", (int)svcs[i].pid, svcs[i].restarts);
+        for (int i = 0; i < nsvc && off < sizeof(out) - 128; i++) {
+            int w = snprintf(out + off, sizeof(out) - off, "%s %s pid=%d restarts=%d\n",
+                             svcs[i].name, svcs[i].pid > 0 ? "running" : "stopped", (int)svcs[i].pid, svcs[i].restarts);
+            if (w < 0 || (size_t)w >= sizeof(out) - off) break;
+            off += (size_t)w;
+        }
         if (!off) snprintf(out, sizeof(out), "no services configured\n");
     } else if (strncmp(buf, "start ", 6) == 0) {
         if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
@@ -1324,12 +1334,36 @@ static void handle_client(int fd) {
                 xl > 0 && xl <= 1500 && strlen(x + 1) >= xl) {
                 int allowed = (auid != 0);
                 if (auid == 0) {
-                    char pline[256], want[180];
-                    snprintf(want, sizeof(want), "%s|root|1|", pkg);
+                    /* The root grant is bound to the installed package's fingerprint:
+                     * reinstalling a different package under the same id must not
+                     * inherit it. */
+                    char curfp[80] = "", pline[256], want[256];
+                    FILE *ff = fopen("/var/lib/aet/pkgfp.db", "r");
+                    if (ff) {
+                        char fl[256];
+                        while (fgets(fl, sizeof(fl), ff)) {
+                            char *b = strchr(fl, '|');
+                            if (!b) continue;
+                            *b = 0;
+                            if (strcmp(fl, pkg) == 0) {
+                                char *v = b + 1;
+                                size_t l = strlen(v);
+                                while (l > 0 && (v[l-1] == '\n' || v[l-1] == '\r')) v[--l] = 0;
+                                snprintf(curfp, sizeof(curfp), "%s", v);
+                                break;
+                            }
+                        }
+                        fclose(ff);
+                    }
+                    snprintf(want, sizeof(want), "%s|root|1|%s", pkg, curfp);
                     size_t wl = strlen(want);
                     FILE *pf = fopen("/var/lib/aet/permissions.db", "r");
                     if (pf) {
-                        while (fgets(pline, sizeof(pline), pf)) if (strncmp(pline, want, wl) == 0) { allowed = 1; break; }
+                        while (fgets(pline, sizeof(pline), pf)) {
+                            if (strncmp(pline, want, wl) != 0) continue;
+                            char e = pline[wl];
+                            if (e == '\n' || e == '\r' || e == 0) { allowed = 1; break; }
+                        }
                         fclose(pf);
                     }
                 }
@@ -1402,6 +1436,16 @@ static void handle_client(int fd) {
         for (char *t = strtok_r((char *)net_arg, "|", &save); t && nf < 7; t = strtok_r(NULL, "|", &save))
             snprintf(f[nf++], sizeof(f[0]), "%s", t);
         if (nf == 7) {
+            /* Values are written to a root-consumed config file and later embedded in
+             * wpa_supplicant.conf: reject control characters (newline injection) and
+             * quotes/backslashes. */
+            int bad = 0;
+            for (int i = 0; i < 7 && !bad; i++)
+                for (const char *q = f[i]; *q; q++) {
+                    unsigned char c = (unsigned char)*q;
+                    if (c < 0x20 || c == 0x7f || c == '"' || c == '\\') { bad = 1; break; }
+                }
+            if (bad) { snprintf(out, sizeof(out), "error: invalid characters in network settings\n"); goto reply; }
             const char *keys[7] = { "mode", "ip", "netmask", "gateway", "dns", "wifi_ssid", "wifi_psk" };
             mkdir_p("/etc/aether", 0755);
             FILE *nfp = fopen("/etc/aether/net.conf", "w");
@@ -1465,12 +1509,21 @@ static void handle_client(int fd) {
     } else if (strncmp(buf, "install ", 8) == 0) {
         /* install <absolute path> -- desktop user only; runs `aet install <path>` as root */
         if (!peer_can_admin(puid)) { snprintf(out, sizeof(out), "error: permission denied\n"); goto reply; }
-        char path[300] = "";
-        if (sscanf(buf + 8, "%299s", path) == 1 && path[0] == '/' && !strstr(path, "..") && access(path, R_OK) == 0) {
+        char path[300] = "", rp[4096];
+        const char *okpfx[] = { "/tmp/", "/var/tmp/", "/home/aether/", "/media/", "/run/media/", "/mnt/", NULL };
+        int path_ok = 0;
+        if (sscanf(buf + 8, "%299s", path) == 1 && path[0] == '/' && !strstr(path, "..") &&
+            realpath(path, rp) != NULL) {
+            struct stat pst;
+            for (int i = 0; okpfx[i]; i++)
+                if (strncmp(rp, okpfx[i], strlen(okpfx[i])) == 0) { path_ok = 1; break; }
+            if (path_ok && (stat(rp, &pst) != 0 || !S_ISREG(pst.st_mode))) path_ok = 0;
+        }
+        if (path_ok) {
             char cap[2600] = "";
-            char *av[3] = { "install", path, NULL };
+            char *av[3] = { "install", rp, NULL };
             int r = run_aet_capture(av, cap, sizeof(cap));
-            logmsg("aetherd: install %s -> %s (uid %d)", path, r == 0 ? "ok" : "failed", puid);
+            logmsg("aetherd: install %s -> %s (uid %d)", rp, r == 0 ? "ok" : "failed", puid);
             snprintf(out, sizeof(out), "%s %s\n%.2300s", r == 0 ? "ok" : "error", r == 0 ? "installed" : "install failed", cap);
         } else snprintf(out, sizeof(out), "error: usage: install <absolute path>\n");
     } else if (strncmp(buf, "clear-data ", 11) == 0) {

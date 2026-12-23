@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/wait.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/stat.h>
@@ -267,10 +269,15 @@ static void render(void) {
 
 static void set_status(const char *s, int ok) { snprintf(status, sizeof(status), "%s", s); status_ok = ok; (void)status_ok; }
 static void run_ctl(const char *cmd, const char *okmsg) {
-    char c[200];
-    snprintf(c, sizeof(c), "aetherctl %s >/tmp/aurora-root.out 2>&1", cmd);
-    int r = system(c);
-    (void)r;
+    /* No shell / predictable /tmp redirect (symlink attack): fork aetherctl directly. */
+    pid_t pid = fork();
+    if (pid == 0) {
+        int dn = open("/dev/null", O_WRONLY);
+        if (dn >= 0) { dup2(dn, 1); dup2(dn, 2); if (dn > 2) close(dn); }
+        execlp("aetherctl", "aetherctl", cmd, (char *)NULL);
+        _exit(127);
+    }
+    if (pid > 0) { int st = 0; waitpid(pid, &st, 0); }
     set_status(okmsg, 1);
 }
 

@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/wait.h>
 #include "../common/ui.h"
 
 #define BL_CONF "/etc/aether/bootloader.conf"
@@ -27,24 +29,35 @@ static void read_state(void) {
     fclose(f);
 }
 static void run_ctl(const char *cmd) {
-    char c[200];
-    snprintf(c, sizeof(c), "aetherctl %s > /tmp/aurora-bl.out 2>&1", cmd);
-    int r = system(c);
-    (void)r;
+    /* fork aetherctl directly (no shell, no predictable /tmp redirect target) */
+    int pfd[2];
+    char ob[200] = "";
+    if (pipe(pfd) == 0) {
+        pid_t pid = fork();
+        if (pid == 0) {
+            close(pfd[0]);
+            dup2(pfd[1], 1); dup2(pfd[1], 2); close(pfd[1]);
+            int dn = open("/dev/null", O_RDONLY);
+            if (dn >= 0) { dup2(dn, 0); if (dn > 2) close(dn); }
+            execlp("aetherctl", "aetherctl", cmd, (char *)NULL);
+            _exit(127);
+        }
+        close(pfd[1]);
+        if (pid > 0) {
+            ssize_t r = read(pfd[0], ob, sizeof(ob) - 1);
+            if (r > 0) ob[r] = 0; else ob[0] = 0;
+            int st = 0;
+            waitpid(pid, &st, 0);
+        }
+        close(pfd[0]);
+    }
     confirm = 0;
     read_state();
-    snprintf(msg, sizeof(msg), "%s", unlocked ? "Bootloader is now UNLOCKED (data preserved)" : "Bootloader is now LOCKED");
+    snprintf(msg, sizeof(msg), "%s", unlocked ? "Bootloader is now UNLOCKED (data preserved)" : "Bootloader is LOCKED");
     /* Since 2.8.0 aetherd authorises the logged-in session user (SO_PEERCRED +
      * /run/aether-login.uid); the refusal path only triggers outside a session. */
-    {
-        FILE *of = fopen("/tmp/aurora-bl.out", "r");
-        if (of) {
-            char ob[200];
-            if (fgets(ob, sizeof(ob), of) && strstr(ob, "permission denied"))
-                snprintf(msg, sizeof(msg), "Root required: run 'aetherctl' in a root shell (shell runlevel)");
-            fclose(of);
-        }
-    }
+    if (strstr(ob, "permission denied"))
+        snprintf(msg, sizeof(msg), "Root required: run 'aetherctl' in a root shell (shell runlevel)");
 }
 
 static void fit(int x, int y, unsigned int c, const char *s, int maxw) {

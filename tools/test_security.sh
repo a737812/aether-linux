@@ -84,4 +84,20 @@ if [ -s "$OUT/root/var/lib/aet/pkgfp.db" ]; then echo "  ok: package fingerprint
 AET_ROOT="$OUT/root" "$OUT/aet" remove sectest >/dev/null 2>&1
 if [ ! -s "$OUT/root/var/lib/aet/pkgfp.db" ]; then echo "  ok: remove purges fingerprint"; else echo "FAIL: fingerprint left after remove"; fail=1; fi
 
+echo "== 2.8.0 audit follow-up (aetherd / aet / zip / aurora) =="
+chk_has system/init/aetherd.c 'if \(n > \(int\)sizeof\(buf\) - 1\) n = \(int\)sizeof\(buf\) - 1' "logmsg clamps vsnprintf return value"
+chk_has system/init/aetherd.c 'SO_RCVTIMEO' "aetherd client socket has a receive timeout"
+chk_has system/init/aetherd.c 'strcmp\(pkg, "\."\) == 0' "pkgkey_ok rejects '.'"
+chk_has system/init/aetherd.c 'okpfx' "install path restricted to user-writable directories"
+chk_has system/init/aetherd.c 'invalid characters in network settings' "net-save rejects control/quote characters"
+chk_has system/aet/aet.c 'realloc\(flist, _nc\)' "ADD_FLIST grows instead of overflowing"
+chk_has system/aet/aet.c 'O_NOFOLLOW' "aet write_file refuses symlink targets"
+chk_has system/aet/aet.c 'relpath_safe' "app entry path validated"
+chk_has system/aet/zip.c 'truncated central directory' "zip validates central directory bounds"
+chk_has system/aet/zip.c 'usize != csize' "zip stored entry validates usize == csize"
+chk_has system/aurora/aurora-bl.c 'execlp\("aetherctl"' "aurora-bl no longer redirects through /tmp"
+chk_has system/aurora/aurora-root.c 'execlp\("aetherctl"' "aurora-root no longer redirects through /tmp"
+chk_has system/runtime/avm.c 'g_frames' "avm frames allocated on the heap"
+python3 "$ROOT/tools/check_selinux_policy.py" >/dev/null || { echo "FAIL: SELinux policy least-privilege checks"; fail=1; }
+
 if [ "$fail" = 0 ]; then echo "SECURITY: OK"; else echo "SECURITY: FAILED"; exit 1; fi

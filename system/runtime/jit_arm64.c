@@ -564,6 +564,8 @@ static JitFn get_fn(uint32_t fidx) {
     return f;
 }
 
+static int64_t *g_jit_frames = NULL;
+
 static int64_t jit_call_func(uint32_t fidx, const int64_t *args) {
     if (fidx >= g_p->nfunc) { fprintf(stderr, "avm: bad function index %u\n", fidx); return 0; }
     if (g_depth >= JVM_MAX_DEPTH) { fprintf(stderr, "avm: stack overflow (recursion too deep)\n"); _exit(70); }
@@ -573,9 +575,14 @@ static int64_t jit_call_func(uint32_t fidx, const int64_t *args) {
         return 0;
     }
     g_depth++;
-    int64_t locals[JVM_LOCALS];
-    int64_t st[JVM_STACK];
-    memset(locals, 0, sizeof(locals));
+    if (!g_jit_frames) {
+        g_jit_frames = (int64_t *)calloc((size_t)JVM_MAX_DEPTH * (JVM_LOCALS + JVM_STACK), sizeof(int64_t));
+        if (!g_jit_frames) { fprintf(stderr, "avm: out of memory\n"); _exit(127); }
+    }
+    int64_t *frame = g_jit_frames + (size_t)(g_depth - 1) * (JVM_LOCALS + JVM_STACK);
+    int64_t *locals = frame;
+    int64_t *st = frame + JVM_LOCALS;
+    memset(locals, 0, sizeof(int64_t) * JVM_LOCALS);
     JitCtx ctx;
     ctx.locals = locals;
     ctx.st = st;
